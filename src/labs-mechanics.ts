@@ -89,7 +89,15 @@ export function orbit(p: P) {
 }
 
 /** the path in units of r0 and sqrt(r0³/GM), until it closes, lands or leaves the picture */
+let memo: { key: string; pts: ReturnType<typeof integrate> } | undefined
+/** the path depends on the controls only, so playback reuses it */
 function track(p: P) {
+  const key = `${p.k},${p.rho}`
+  if (memo?.key !== key) memo = { key, pts: integrate(p) }
+  return memo.pts
+}
+
+function integrate(p: P) {
   const o = orbit(p)
   const planet = 1 / p.rho
   const stop = o.bound && o.other <= 6 && !o.crash ? 2 * Math.PI / (2 - o.k2) ** 1.5 : Infinity
@@ -110,6 +118,17 @@ function track(p: P) {
   return pts
 }
 
+/** index of the first point at or after a time (times only increase) */
+function firstAt(pts: { time: number }[], time: number) {
+  let lo = 0, hi = pts.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (pts[mid].time >= time) hi = mid
+    else lo = mid + 1
+  }
+  return lo
+}
+
 export const gravitation: Lab = {
   duration: 8,
   controls: [
@@ -121,8 +140,7 @@ export const gravitation: Lab = {
     const pts = track(p)
     const end = pts[pts.length - 1].time
     const now = (t / 8) * end
-    let i = pts.findIndex(q => q.time >= now)
-    if (i < 0) i = pts.length - 1
+    const i = firstAt(pts, now)
     const q = pts[i]
     const unit = Math.sqrt((p.rho * EARTH) ** 3 / (G * EARTH * EARTH))
     const reach = Math.max(1, ...pts.map(a => Math.min(6, Math.hypot(a.x, a.y))))
@@ -152,8 +170,8 @@ export const gravitation: Lab = {
         ['Now', 'F = [G M m|r^2]', `elapsed ${fmt((q.time * unit) / 60)} min`],
       ],
       curves: [
-        { title: 'Distance, Earth radii', x: 'time (min)', from: 0, to: (end * unit) / 60, at: (q.time * unit) / 60, f: u => { const a = pts.find(a => (a.time * unit) / 60 >= u - 1e-9) ?? q; return Math.hypot(a.x, a.y) * p.rho } },
-        { title: 'Speed, km/s', x: 'time (min)', from: 0, to: (end * unit) / 60, at: (q.time * unit) / 60, f: u => ((pts.find(a => (a.time * unit) / 60 >= u - 1e-9) ?? q).v * o.vc) / 1000 },
+        { title: 'Distance, Earth radii', x: 'time (min)', from: 0, to: (end * unit) / 60, at: (q.time * unit) / 60, f: u => { const a = pts[firstAt(pts, (u * 60) / unit - 1e-9)]; return Math.hypot(a.x, a.y) * p.rho } },
+        { title: 'Speed, km/s', x: 'time (min)', from: 0, to: (end * unit) / 60, at: (q.time * unit) / 60, f: u => (pts[firstAt(pts, (u * 60) / unit - 1e-9)].v * o.vc) / 1000 },
       ],
     }
   },

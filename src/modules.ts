@@ -3,6 +3,7 @@ import type { Lab } from './lab.ts'
 import { fluids, gravitation, rotation, thermodynamics, waves } from './labs-mechanics.ts'
 import { alternating, current, electrostatics, magnetism, modern, rayOptics, waveOptics } from './labs-em.ts'
 import { bankedLab, collisionLab, lineMotionLab, loopLab, projectileLab, riverLab, workLab } from './labs-energy.ts'
+import { angularLab, balanceLab, binaryLab, buoyancyLab, capillaryLab, comLab, drainLab, inertiaLab, pascalLab, sphereLab, terminalLab, toppleLab } from './labs-bodies.ts'
 import { calorimetryLab, conductionLab, dimensionLab, diodeLab, displacementLab, errorLab, gaugeLab, logicLab, optoLab, radiationLab, rectifierLab, spectrumLab, wireLab } from './labs-new.ts'
 
 /** an experiment is either a Lab or one of the builders (drawn by a component of the same name) */
@@ -30,14 +31,26 @@ export const MODULES: Module[] = [
     exp('circle', 'Motion in a vertical circle', loopLab),
     exp('collisions', 'Collisions', collisionLab)),
   m('rotation', 'Rotational motion',
-    'moment of inertia, rolling without slipping, rolling with sliding', 'torque on rigid bodies, angular momentum, toppling',
-    exp('rolling', 'Rolling down an incline', rotation)),
+    'centre of mass, torque and equilibrium, moment of inertia and both axis theorems, angular momentum, toppling, rolling with and without sliding', '',
+    exp('rolling', 'Rolling down an incline', rotation),
+    exp('com', 'Centre of mass', comLab),
+    exp('inertia', 'Moment of inertia', inertiaLab),
+    exp('balance', 'Moments on a metre scale', balanceLab),
+    exp('angular', 'Angular momentum', angularLab),
+    exp('topple', 'Slide or topple', toppleLab)),
   m('gravitation', 'Gravitation',
-    'orbital and escape speed, conic orbits, period', 'binary systems, gravitational potential of extended bodies',
-    exp('satellite', 'Launching a satellite', gravitation)),
+    'orbital and escape speed, conic orbits, period, g with altitude and depth, potential of a sphere and shell, binary stars', '',
+    exp('satellite', 'Launching a satellite', gravitation),
+    exp('sphere', 'Field of a sphere', sphereLab),
+    exp('binary', 'Binary stars', binaryLab)),
   m('fluids', 'Fluids',
-    'Bernoulli, speed of efflux, range of the jet', 'buoyancy, viscosity, surface tension, draining time',
-    exp('efflux', 'Water leaving a tank', fluids)),
+    'pressure and Pascal’s law, buoyancy, Bernoulli and efflux, draining time, viscosity and terminal velocity, surface tension and capillarity', '',
+    exp('efflux', 'Water leaving a tank', fluids),
+    exp('pascal', 'Pressure and the hydraulic lift', pascalLab),
+    exp('buoyancy', 'Floating and sinking', buoyancyLab),
+    exp('draining', 'Draining a tank', drainLab),
+    exp('terminal', 'Terminal velocity', terminalLab),
+    exp('capillary', 'Surface tension', capillaryLab)),
   m('thermodynamics', 'Thermodynamics',
     'isothermal, adiabatic, isobaric and isochoric processes, first law', 'cycles and efficiency, kinetic theory, heat transfer',
     exp('processes', 'Processes of an ideal gas', thermodynamics)),
