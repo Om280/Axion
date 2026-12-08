@@ -1,0 +1,76 @@
+:root { --ink: #EDEAE3; --mute: #9A978F; --line: #2E3137; --panel: #1E2024; --bg: #17181B; --blue: #A9C7F5;
+  --mono: 'IBM Plex Mono', monospace; --ease: cubic-bezier(.32, .72, 0, 1); color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px 'IBM Plex Sans', sans-serif; }
+main { height: 100vh; min-height: 560px; display: grid; grid-template-columns: 72px minmax(0, 1fr) clamp(300px, 28vw, 420px);
+  grid-template-rows: 52px minmax(0, 1fr) 48px 170px; user-select: none; }
+header { grid-column: 1 / 4; display: flex; align-items: center; gap: 16px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+header span { color: var(--mute); margin-right: auto; }
+button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 5px 12px;
+  cursor: pointer; transition: background .2s var(--ease), transform .2s var(--ease); }
+button:hover:not(:disabled) { background: #2A2D33; }
+button:active:not(:disabled) { transform: scale(.97); }
+button:disabled { opacity: .35; cursor: default; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+nav { grid-row: 2 / 5; border-right: 1px solid var(--line); padding-top: 8px; overflow: auto; }
+nav button { width: 100%; height: 58px; border: 0; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 10px; cursor: grab; touch-action: none; }
+.stage { position: relative; overflow: hidden; }
+.canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+.canvas text { font: italic 18px 'STIX Two Text', serif; }
+.canvas text.axis { font: 12px 'IBM Plex Sans', sans-serif; fill: var(--mute); }
+.canvas text.angle { fill: var(--ink); font-size: 15px; }
+.arrow { pointer-events: none; }
+.arrow line { transition: stroke-width .15s; }
+.grab { cursor: move; }
+.block { fill: #2A2D33; stroke: var(--ink); stroke-width: 1.5; }
+.block.on { stroke: var(--blue); stroke-width: 2; }
+.ghost { opacity: .45; pointer-events: none; }
+.handle { fill: transparent; stroke: var(--blue); stroke-width: 2; cursor: crosshair; }
+.props { position: absolute; top: 12px; right: 12px; width: 200px; max-height: calc(100% - 24px); overflow: auto; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 12px; animation: in .22s var(--ease); }
+@keyframes in { from { opacity: 0; transform: translateY(-4px); } }
+h2 { font-size: 14px; margin: 0 0 8px; }
+label { display: grid; grid-template-columns: 1fr 72px 30px; align-items: center; gap: 6px; padding: 3px 0; color: var(--mute); }
+label input { width: 100%; font: 13px var(--mono); color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 3px; padding: 3px 4px; text-align: right; }
+label i { font-style: normal; font-size: 11px; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 8px 0 0; padding: 4px 0; }
+legend button { border: 0; padding: 0 6px; }
+.props > button { margin: 8px 6px 0 0; }
+.transport { grid-column: 2; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-top: 1px solid var(--line); }
+.transport input { flex: 1; accent-color: var(--blue); }
+.transport output { font-family: var(--mono); min-width: 7ch; text-align: right; }
+button.play { background: var(--blue); border-color: var(--blue); color: var(--bg); font-weight: 600; min-width: 104px; }
+button.play:hover:not(:disabled) { background: #BDD4F7; }
+.graphs { grid-column: 2; display: flex; border-top: 1px solid var(--line); min-width: 0; min-height: 0; }
+figure { margin: 0; padding: 6px 12px; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+figcaption { font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+figcaption b { color: #7FD1AE; font: 13px var(--mono); }
+figure svg { flex: 1; min-height: 0; width: 100%; }
+figure text { fill: var(--mute); font-size: 11px; }
+.empty { color: var(--mute); padding: 0 16px; }
+.equations { grid-column: 3; grid-row: 2 / 5; overflow: auto; background: var(--panel); border-left: 1px solid var(--line); }
+.equations h2 { margin: 0; padding: 16px 24px; border-bottom: 1px solid var(--line); }
+.equations section { padding: 14px 24px; border-bottom: 1px solid var(--line); }
+.equations h3 { margin: 0 0 6px; font-size: 12px; font-weight: 400; color: var(--mute); }
+.equations math { font-family: 'STIX Two Math', 'Cambria Math', math; font-size: 21px; overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
+.equations .t { cursor: pointer; transition: color .15s; }
+.equations .t.on { color: var(--blue); }
+.num { margin: 6px 0 0; font: 12px var(--mono); color: var(--mute); text-align: center; white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+header .restitution { display: flex; align-items: center; gap: 6px; color: var(--mute); }
+header .restitution input { width: 56px; }
+header select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 5px 8px; }
+button[aria-pressed="true"] { border-color: var(--blue); }
+.canvas text.name { font: 600 12px 'IBM Plex Sans', sans-serif; fill: var(--mute); }
+.props { width: 200px; }
+.props h3 { margin: 10px 0 2px; font-size: 12px; font-weight: 400; color: var(--mute); }
+.props p { margin: 4px 0; font-size: 12px; color: var(--mute); }
+.props label.check { grid-template-columns: auto 1fr; }
+.props label.check input { width: auto; }
+label input:disabled { opacity: .4; }
+.notice { position: absolute; left: 12px; top: 8px; margin: 0; max-width: calc(100% - 240px); font-size: 13px; color: var(--blue); pointer-events: none; }
+.legend { position: absolute; left: 12px; bottom: 8px; margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 14px;
+  font-size: 11px; color: var(--mute); pointer-events: none; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.legend i { width: 18px; border-top: 2px solid; }
+header span { margin: 0 auto 0 0; }
