@@ -4,6 +4,7 @@ import { fluids, gravitation, rotation, thermodynamics, waves } from './labs-mec
 import { alternating, current, electrostatics, magnetism, modern, rayOptics, waveOptics } from './labs-em.ts'
 import { bankedLab, collisionLab, lineMotionLab, loopLab, projectileLab, riverLab, workLab } from './labs-energy.ts'
 import { angularLab, balanceLab, binaryLab, buoyancyLab, capillaryLab, comLab, drainLab, inertiaLab, pascalLab, sphereLab, terminalLab, toppleLab } from './labs-bodies.ts'
+import { bindingLab, bohrLab, broglieLab, decayLab, huygensLab, polarisationLab, prismLab, refractionLab, singleSlitLab, surfaceLab, xrayLab } from './labs-light.ts'
 import { capacitorLab, coilLab, currentFieldLab, dipoleLab, driftLab, galvanometerLab, gaussLab, generatorLab, magnetLab, materialsLab, rodLab, transformerLab, wiresLab } from './labs-electric.ts'
 import { carnotLab, dopplerLab, kineticLab, shmLab, standingLab } from './labs-heat-sound.ts'
 import { calorimetryLab, conductionLab, dimensionLab, diodeLab, displacementLab, errorLab, gaugeLab, logicLab, optoLab, radiationLab, rectifierLab, spectrumLab, wireLab } from './labs-new.ts'
@@ -93,15 +94,26 @@ export const MODULES: Module[] = [
     exp('generator', 'AC generator', generatorLab),
     exp('transformer', 'Transformer', transformerLab)),
   m('optics', 'Ray optics',
-    'mirror and thin-lens formulae, magnification, combinations of lenses and mirrors, microscopes and telescopes', 'refraction at surfaces, total internal reflection, prisms',
+    'refraction, total internal reflection, glass slab, spherical surfaces and the lensmaker’s formula, prisms and dispersion, mirrors and lenses, microscopes and telescopes', '',
     exp('image', 'Images from lenses and mirrors', rayOptics),
-    { id: 'bench', title: 'Optics bench', builder: 'bench' }),
+    { id: 'bench', title: 'Optics bench', builder: 'bench' },
+    exp('refraction', 'Refraction and slab', refractionLab),
+    exp('prism', 'Prism', prismLab),
+    exp('surface', 'Curved surfaces and lensmaker', surfaceLab)),
   m('wave-optics', 'Wave optics',
-    'fringe width, intensity, shift due to a slab', 'diffraction, polarisation',
-    exp('double-slit', 'Young’s double slit', waveOptics)),
+    'Huygens’ principle, Young’s double slit, single-slit diffraction, resolving power, polarisation, Brewster’s law', '',
+    exp('double-slit', 'Young’s double slit', waveOptics),
+    exp('single-slit', 'Single-slit diffraction', singleSlitLab),
+    exp('polarisation', 'Polarisation', polarisationLab),
+    exp('huygens', 'Huygens’ construction', huygensLab)),
   m('modern', 'Modern physics',
-    'photon energy, work function, stopping potential', 'atomic spectra, de Broglie waves, nuclear physics',
-    exp('photoelectric', 'Photoelectric effect', modern)),
+    'photoelectric effect, de Broglie waves, Bohr atom and spectra, X-rays, binding energy, fission and fusion, radioactive decay; Rutherford scattering in the fields sandbox', '',
+    exp('photoelectric', 'Photoelectric effect', modern),
+    exp('broglie', 'de Broglie waves', broglieLab),
+    exp('bohr', 'Bohr atom', bohrLab),
+    exp('xray', 'X-rays', xrayLab),
+    exp('binding', 'Binding energy', bindingLab),
+    exp('decay', 'Radioactive decay', decayLab)),
   m('units', 'Units and measurement',
     'vernier calipers, screw gauge, zero error, errors in measurement, dimensions and dimensional analysis', '',
     exp('gauges', 'Vernier calipers and screw gauge', gaugeLab),
