@@ -65,6 +65,12 @@ export function Plot({ title, from, to, f, at, x }: Curve) {
   )
 }
 
+/** keeps a centred label readable when a slider pushes it to the edge of the 800 × 500 drawing */
+const onCanvas = (x: number, y: number, label: string) => {
+  const half = Math.min(390, label.length * 4.2 + 4)
+  return { x: clamp(x, half, 800 - half), y: clamp(y, 18, 492) }
+}
+
 function draw(s: Shape, i: number, onGrab: (i: number, e: PointerEvent) => void) {
   const line = { stroke: s.c ?? INK, strokeWidth: s.w ?? 1.5, strokeDasharray: s.dash ? '5 5' : undefined }
   if ('x1' in s) {
@@ -75,7 +81,7 @@ function draw(s: Shape, i: number, onGrab: (i: number, e: PointerEvent) => void)
       <g key={i} opacity={s.opacity}>
         <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} {...line} />
         {s.k === 'arrow' && head > 1 && <polygon points={`${s.x2},${s.y2} ${barb(0.4)} ${barb(-0.4)}`} fill={line.stroke} />}
-        {s.label && <text x={s.x2 + 14 * Math.cos(a)} y={s.y2 + 14 * Math.sin(a) + 5} textAnchor="middle" fill={line.stroke}>{s.label.split('_').map((part, j) => (j ? <tspan key={j} dy="4" fontSize="13">{part}</tspan> : part))}</text>}
+        {s.label && <text {...onCanvas(s.x2 + 14 * Math.cos(a), s.y2 + 14 * Math.sin(a) + 5, s.label)} textAnchor="middle" fill={line.stroke}>{s.label.split('_').map((part, j) => (j ? <tspan key={j} dy="4" fontSize="13">{part}</tspan> : part))}</text>}
       </g>
     )
   }
@@ -84,7 +90,7 @@ function draw(s: Shape, i: number, onGrab: (i: number, e: PointerEvent) => void)
       onPointerDown={s.drag && (e => onGrab(i, e))} />
   if (s.k === 'rect') return <rect key={i} x={s.x} y={s.y} width={s.width} height={s.height} fill={s.fill ?? 'none'} {...line} />
   if (s.k === 'path') return <polyline key={i} points={s.pts.join(' ')} fill={s.fill ?? 'none'} {...line} />
-  return <text key={i} x={s.x} y={s.y} textAnchor="middle" fill={s.c ?? INK}>{s.s}</text>
+  return <text key={i} {...onCanvas(s.x, s.y, s.s)} textAnchor="middle" fill={s.c ?? INK}>{s.s}</text>
 }
 
 type Props = { store: string; module: Module; title: string; lab: Lab }

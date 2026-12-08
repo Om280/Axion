@@ -109,3 +109,9 @@ main.builder.still { grid-template-rows: 52px minmax(0, 1fr) 0 170px; }
 main.builder .transport { grid-row: 3; }
 main.builder .graphs { grid-row: 4; }
 nav path { vector-effect: non-scaling-stroke; }
+/* narrow laptops: the builders' header must fit without scrolling sideways */
+@media (max-width: 1200px) {
+  header { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  header select { max-width: 150px; }
+  header button { padding-left: 8px; padding-right: 8px; }
+}
