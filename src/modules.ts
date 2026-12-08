@@ -4,6 +4,7 @@ import { fluids, gravitation, rotation, thermodynamics, waves } from './labs-mec
 import { alternating, current, electrostatics, magnetism, modern, rayOptics, waveOptics } from './labs-em.ts'
 import { bankedLab, collisionLab, lineMotionLab, loopLab, projectileLab, riverLab, workLab } from './labs-energy.ts'
 import { angularLab, balanceLab, binaryLab, buoyancyLab, capillaryLab, comLab, drainLab, inertiaLab, pascalLab, sphereLab, terminalLab, toppleLab } from './labs-bodies.ts'
+import { carnotLab, dopplerLab, kineticLab, shmLab, standingLab } from './labs-heat-sound.ts'
 import { calorimetryLab, conductionLab, dimensionLab, diodeLab, displacementLab, errorLab, gaugeLab, logicLab, optoLab, radiationLab, rectifierLab, spectrumLab, wireLab } from './labs-new.ts'
 
 /** an experiment is either a Lab or one of the builders (drawn by a component of the same name) */
@@ -52,11 +53,16 @@ export const MODULES: Module[] = [
     exp('terminal', 'Terminal velocity', terminalLab),
     exp('capillary', 'Surface tension', capillaryLab)),
   m('thermodynamics', 'Thermodynamics',
-    'isothermal, adiabatic, isobaric and isochoric processes, first law', 'cycles and efficiency, kinetic theory, heat transfer',
-    exp('processes', 'Processes of an ideal gas', thermodynamics)),
+    'isothermal, adiabatic, isobaric and isochoric processes, zeroth, first and second laws, Carnot engine and refrigerator, kinetic theory, Maxwell speeds, mean free path', '',
+    exp('processes', 'Processes of an ideal gas', thermodynamics),
+    exp('carnot', 'Carnot cycle', carnotLab),
+    exp('kinetic', 'Kinetic theory', kineticLab)),
   m('waves', 'Oscillations and waves',
-    'travelling waves, interference, standing waves, beats', 'Doppler effect, strings and organ pipes, pendulums',
-    exp('superposition', 'Superposing two waves', waves)),
+    'simple harmonic motion, spring and pendulum, damping and resonance, travelling waves, interference, beats, strings, organ pipes and the resonance tube, Doppler effect', '',
+    exp('superposition', 'Superposing two waves', waves),
+    exp('shm', 'Simple harmonic motion', shmLab),
+    exp('standing', 'Strings and pipes', standingLab),
+    exp('doppler', 'Doppler effect', dopplerLab)),
   m('electrostatics', 'Electrostatics',
     'Coulomb’s law, field and potential of any arrangement of charges, motion of charges in fields', 'Gauss’s law, capacitors, dipoles in fields, conductors',
     { id: 'sandbox', title: 'Charges and fields sandbox', builder: 'fields' },
