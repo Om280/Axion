@@ -12,21 +12,24 @@ const appliedIds = (scene: Scene) => scene.blocks.flatMap(b => b.forces.map(f =>
 export const appliedColor = (scene: Scene, forceId: string) => APPLIED[appliedIds(scene).indexOf(forceId) % APPLIED.length]
 
 export const colorOf = (scene: Scene, f: Acting) =>
-  f.kind === 'applied' ? appliedColor(scene, f.key) : f.kind === 'drive' ? COLORS.drive : COLORS.force
+  f.kind === 'applied' ? appliedColor(scene, f.key) : f.kind === 'drive' ? COLORS.drive : f.kind === 'spring' ? '#CFCABF' : COLORS.force
 
 /** [symbol, subscript] for a force acting on a block */
 export function symbolOf(scene: Scene, blockId: string, f: { kind: Acting['kind']; key: string }): [string, string] {
   const own = scene.blocks.length > 1 ? blockName(scene, blockId) : ''
   switch (f.kind) {
     case 'gravity': return ['mg', own]
-    case 'normal': return ['N', own]
-    case 'friction': return ['f', own]
+    // a reaction from the block on top carries that block's symbol: an action-reaction pair
+    case 'normal': return ['N', f.key.startsWith('N:') ? blockName(scene, f.key.slice(2)) : own]
+    case 'friction': return ['f', f.key.startsWith('f:') ? blockName(scene, f.key.slice(2)) : own]
+    case 'spring': return ['F', scene.springs.length > 1 ? `s${scene.springs.findIndex(k => k.id === f.key) + 1}` : 's']
     case 'drive': return ['F', `req${own}`]
     case 'contact': return ['R', [blockName(scene, blockId), blockName(scene, f.key)].sort().join('')]
     case 'tension': return ['T', scene.strings.length > 1 ? String(scene.strings.findIndex(l => l.id === f.key) + 1) : '']
     case 'applied': {
       const all = appliedIds(scene)
-      return ['F', all.length > 1 ? String(all.indexOf(f.key) + 1) : '']
+      const impulse = scene.blocks.some(b => b.forces.some(x => x.id === f.key && x.at !== null))
+      return [impulse ? 'J' : 'F', all.length > 1 ? String(all.indexOf(f.key) + 1) : '']
     }
   }
 }

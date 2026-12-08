@@ -1,9 +1,9 @@
 import type { PointerEvent, Ref } from 'react'
 import {
-  BH, BW, centreAt, G, PULLEY_R, pointAt, rad, stringGeometry, surfaceOf,
-  type Block, type Pulley, type Sample, type Scene, type Surface, type Vec,
+  baseOf, BH, centreAt, frameAngle, G, PULLEY_R, pointAt, rad, stringGeometry, worldForces,
+  type Block, type Impact, type Pulley, type Sample, type Scene, type Surface, type Vec,
 } from './physics.ts'
-import { blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
+import { appliedColor, blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
 
 export const W = 960, H = 640
 const PPM = 80, OX = 40, OY = 540
@@ -78,21 +78,37 @@ type Props = {
   onPulleyDown: (e: PointerEvent, p: Pulley) => void
   onStringDown: (e: PointerEvent, id: string) => void
   onForceDown: (e: PointerEvent, blockId: string, forceId: string, centre: Vec) => void
-  onEmptyDown: () => void
+  onSpringDown: (e: PointerEvent, id: string) => void
+  onEmptyDown: (e: PointerEvent) => void
+  /** the part of the world on screen */
+  view: { x: number; y: number; w: number }
+  impacts: Impact[]
+  t: number
+}
+
+/** zigzag between two screen points */
+function coil(a: Vec, b: Vec) {
+  const dx = b.x - a.x, dy = b.y - a.y
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len, ny = dx / len
+  const turns = 16
+  const point = (f: number, side: number) => `${a.x + dx * f + nx * side} ${a.y + dy * f + ny * side}`
+  const middle = Array.from({ length: turns }, (_, i) => `L${point(0.15 + (0.7 * (i + 0.5)) / turns, i % 2 ? -9 : 9)}`)
+  return `M${point(0, 0)}L${point(0.15, 0)}${middle.join('')}L${point(0.85, 0)}L${point(1, 0)}`
 }
 
 export default function Canvas(props: Props) {
   const { scene, poses, selected, group, ghost, svgRef, hl } = props
-  const centre = (id: string) => centreAt(scene, poses[id], poses[id].surf)
-  const rect = (c: Vec, angle: number, cls: string) => {
+  const centre = (id: string) => centreAt(poses[id], poses[id].angle)
+  const rect = (c: Vec, angle: number, width: number, cls: string) => {
     const p = screen(c)
-    return <rect className={cls} x={p.x - (BW / 2) * PPM} y={p.y - (BH / 2) * PPM} width={BW * PPM} height={BH * PPM} transform={`rotate(${-angle} ${p.x} ${p.y})`} />
+    return <rect className={cls} x={p.x - (width / 2) * PPM} y={p.y - (BH / 2) * PPM} width={width * PPM} height={BH * PPM} transform={`rotate(${-angle} ${p.x} ${p.y})`} />
   }
 
   const fbd = (id: string) => {
     const b = scene.blocks.find(b => b.id === id)!
     const p = poses[id]
-    const angle = surfaceOf(scene, p.surf)?.angle ?? 0
+    const angle = p.angle
     const c = screen(centre(id))
     const k = pxPerNewton(b)
     const vec = (mag: number, deg: number) => ({ dx: mag * k * Math.cos(rad(deg)), dy: -mag * k * Math.sin(rad(deg)) })
@@ -105,7 +121,7 @@ export default function Canvas(props: Props) {
       const px = m > 0.05 ? Math.min(m * scale, 120) / m : 0
       return { dx: x * px, dy: -y * px }
     }
-    const components = main && p.surf !== null && angle !== 0
+    const components = main && angle !== 0
     const lit = (key: string) => hl === `${id}:${key}`
     // applied forces start side by side, so ones pointing the same way do not hide each other
     const applied = p.forces.filter(f => f.kind === 'applied')
@@ -122,8 +138,9 @@ export default function Canvas(props: Props) {
         </>}
         {p.forces.map(f => {
           const [label, sub] = symbolOf(scene, id, f)
-          // friction acts at the contact face
-          const from = f.kind === 'friction' ? screen(p) : f.kind === 'applied' ? origin(f) : c
+          // friction acts at the contact face: the bottom, or the top for a block resting on this one
+          const face = f.key.startsWith('f:') ? { x: 2 * c.x - screen(p).x, y: 2 * c.y - screen(p).y } : screen(p)
+          const from = f.kind === 'friction' ? face : f.kind === 'applied' ? origin(f) : c
           const on = lit(f.key) || (f.kind === 'gravity' && !components && (lit('gs') || lit('gc')))
           return <Arrow key={f.key} from={from} dx={f.fx * k} dy={-f.fy * k} color={colorOf(scene, f)} label={label} sub={sub} on={on} />
         })}
@@ -140,14 +157,14 @@ export default function Canvas(props: Props) {
   }
 
   return (
-    <svg ref={svgRef} viewBox={`0 0 ${W} ${H}`} className="canvas" onPointerDown={props.onEmptyDown} role="img" aria-label="Physics workspace">
+    <svg ref={svgRef} viewBox={`${props.view.x} ${props.view.y} ${props.view.w} ${(props.view.w * H) / W}`} className="canvas" onPointerDown={props.onEmptyDown} role="img" aria-label="Physics workspace">
       <defs>
         <pattern id="grid" width={PPM / 2} height={PPM / 2} patternUnits="userSpaceOnUse" x={OX} y={OY}>
           <path d={`M${PPM / 2} 0H0V${PPM / 2}`} fill="none" stroke="#222428" />
         </pattern>
       </defs>
-      <rect x={-2000} y={-2000} width={W + 4000} height={H + 4000} fill="url(#grid)" />
-      <line x1={-2000} x2={W + 2000} y1={OY} y2={OY} stroke="#5F5D58" />
+      <rect className="paper" x={-8000} y={-8000} width={16000} height={16000} fill="url(#grid)" />
+      <line x1={-8000} x2={8000} y1={OY} y2={OY} stroke="#5F5D58" />
       <text className="axis" x={W - 8} y={OY + 18} textAnchor="end">ground · 1 square = 0.5 m</text>
       {scene.surfaces.map(s => <SurfaceShape key={s.id} s={s} selected={selected === s.id} onDown={e => props.onSurfaceDown(e, s)} />)}
       {scene.pulleys.map(p => <Wheel key={p.id} p={p} selected={selected === p.id} onDown={e => props.onPulleyDown(e, p)} />)}
@@ -171,23 +188,50 @@ export default function Canvas(props: Props) {
           </g>
         )
       })}
+      {scene.springs.map(k => {
+        const d = coil(screen(centre(k.a)), screen(k.b ? centre(k.b) : k))
+        return (
+          <g key={k.id} className="grab" onPointerDown={e => props.onSpringDown(e, k.id)}>
+            <path d={d} fill="none" stroke={selected === k.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === k.id ? 3 : 1.5} />
+            <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
+            {!k.b && <circle cx={screen(k).x} cy={screen(k).y} r={5} fill="#EDEAE3" />}
+          </g>
+        )
+      })}
       {scene.blocks.map(b => {
         const c = screen(centre(b.id))
         return (
           <g key={b.id} className="grab" onPointerDown={e => props.onBlockDown(e, b)}>
-            {rect(centre(b.id), surfaceOf(scene, poses[b.id].surf)?.angle ?? 0, selected === b.id ? 'block on' : 'block')}
-            {scene.blocks.length > 1 && <text className="name" x={c.x - 20} y={c.y - 8}>{blockName(scene, b.id)}</text>}
+            {rect(centre(b.id), poses[b.id].angle, b.w, selected === b.id ? 'block on' : 'block')}
+            {scene.blocks.length > 1 && <text className="name" x={c.x - (b.w / 2) * PPM + 12} y={c.y - 8}>{blockName(scene, b.id)}</text>}
           </g>
         )
       })}
       {group.map(fbd)}
+      {/* an impulse is instantaneous, so its arrow lingers briefly to be seen */}
+      {scene.blocks.flatMap(b => worldForces(scene, b)
+        .filter(f => f.at !== null && f.mag > 0 && (props.t === 0 ? selected === b.id : props.t >= f.at && props.t < f.at + 0.4))
+        .map(f => {
+          const [label, sub] = symbolOf(scene, b.id, { kind: 'applied', key: f.id })
+          const c = screen(centre(b.id))
+          const len = Math.min(140, 30 + f.mag * 6)
+          const dx = len * Math.cos(rad(f.angle)), dy = -len * Math.sin(rad(f.angle))
+          return <Arrow key={f.id} from={{ x: c.x - dx, y: c.y - dy }} dx={dx} dy={dy} color={appliedColor(scene, f.id)} dash="2 4" label={label} sub={sub} />
+        }))}
       {ghost?.surface && <g className="ghost"><SurfaceShape s={ghost.surface} selected /></g>}
       {ghost?.pulley && <g className="ghost"><Wheel p={ghost.pulley} selected /></g>}
       {ghost?.block && (() => {
         const b = ghost.block
-        const surf = surfaceOf(scene, b.surf)
-        const base = surf ? pointAt(surf, b.s) : b
-        return <g className="ghost">{rect(centreAt(scene, base, b.surf), surf?.angle ?? 0, 'block on')}</g>
+        const angle = frameAngle(scene, b)
+        const base = baseOf(scene, b)
+        // a short guide shows what the block will snap onto
+        const guide = b.surf || b.on ? [-1, 1].map(side => screen({ x: base.x + side * Math.cos(rad(angle)), y: base.y + side * Math.sin(rad(angle)) })) : null
+        return (
+          <g className="ghost">
+            {guide && <line x1={guide[0].x} y1={guide[0].y} x2={guide[1].x} y2={guide[1].y} stroke="#A9C7F5" strokeWidth={3} />}
+            {rect(centreAt(base, angle), angle, b.w, 'block on')}
+          </g>
+        )
       })()}
     </svg>
   )

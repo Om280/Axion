@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
-import { axisOf, directionName, dot, G, rad, surfaceOf, type Acting, type Sample, type Scene, type Vec } from './physics.ts'
+import { axisOf, directionName, dot, G, rad, type Acting, type Impact, type Sample, type Scene, type Vec } from './physics.ts'
 import { blockName, colorOf, symbolOf } from './symbols.ts'
 
 export type Highlight = { hl: string | null; setHl: (v: string | null) => void }
@@ -14,8 +14,14 @@ const named = (base: string, sub: string) => (sub ? <msub><mi>{base}</mi><mi>{su
 export function groupOf(scene: Scene, poses: Record<string, Sample>, id: string) {
   const out = new Set([id])
   for (const i of out) {
+    if (poses[i].on) out.add(poses[i].on!)
     for (const f of poses[i].forces) {
       if (f.kind === 'contact') out.add(f.key)
+      if (f.key.startsWith('N:')) out.add(f.key.slice(2))
+      if (f.kind === 'spring') {
+        const k = scene.springs.find(k => k.id === f.key)!
+        if (k.b) out.add(k.a === i ? k.b : k.a)
+      }
       if (f.kind === 'tension') {
         const l = scene.strings.find(l => l.id === f.key)!
         out.add(l.a === i ? l.b : l.a)
@@ -25,9 +31,9 @@ export function groupOf(scene: Scene, poses: Record<string, Sample>, id: string)
   return scene.blocks.filter(b => out.has(b.id)).map(b => b.id)
 }
 
-type Props = { scene: Scene; ids: string[]; poses: Record<string, Sample>; senses: Record<string, number> } & Highlight
+type Props = { scene: Scene; ids: string[]; poses: Record<string, Sample>; senses: Record<string, number>; impacts: Impact[] } & Highlight
 
-export default function Equations({ scene, ids, poses, senses, hl, setHl }: Props) {
+export default function Equations({ scene, ids, poses, senses, impacts, hl, setHl }: Props) {
   const many = scene.blocks.length > 1
   const term = (key: string, body: ReactNode, color?: string) => (
     <mrow className={hl === key ? 't on' : 't'} style={hl === key ? undefined : { color }}
@@ -51,7 +57,8 @@ export default function Equations({ scene, ids, poses, senses, hl, setHl }: Prop
   const blocks = ids.map(id => {
     const b = scene.blocks.find(b => b.id === id)!
     const s = poses[id]
-    const surf = surfaceOf(scene, s.surf)
+    // resting on a surface or on another block
+    const surf = s.surf || s.on ? { angle: s.angle } : undefined
     const axis = axisOf(scene, id, s)
     const d = senses[id]
     const e: Vec = { x: axis.x * d, y: axis.y * d }
@@ -85,9 +92,13 @@ export default function Equations({ scene, ids, poses, senses, hl, setHl }: Prop
   const common = blocks.every(o => near(o.a, blocks[0].a))
   const atRest = blocks.every(o => o.s.sticking && near(o.a, 0))
   const driven = blocks.some(o => o.s.forces.some(f => f.kind === 'drive'))
-  const internal = (f: Acting) => f.kind === 'tension' || f.kind === 'contact'
+  // forces the blocks of this group exert on each other
+  const internal = (f: Acting, o: (typeof blocks)[number]) =>
+    f.kind === 'tension' || f.kind === 'contact' || f.key.includes(':') ||
+    (o.s.on !== null && (f.key === 'N' || f.key === 'f')) ||
+    scene.springs.some(k => k.id === f.key && k.b !== null)
   // adding the equations only cancels T and R when they lie along each block's axis
-  const aligned = blocks.every(o => o.s.forces.filter(internal).every(f => near(Math.abs(dot({ x: f.fx, y: f.fy }, o.e)), Math.hypot(f.fx, f.fy))))
+  const aligned = blocks.every(o => o.s.forces.filter(f => internal(f, o)).every(f => near(Math.abs(dot({ x: f.fx, y: f.fy }, o.e)), Math.hypot(f.fx, f.fy))))
 
   let result: ReactNode = null
   if (!driven && !atRest) {
@@ -97,7 +108,7 @@ export default function Equations({ scene, ids, poses, senses, hl, setHl }: Prop
         ? { ...t, body: <>{named('μ', 'k')}{named('N', o.sub)}</> } : t))
       result = section('Result', <><mi>a</mi><mo>=</mo><mfrac><mrow>{sum(solved)}</mrow>{o.mass}</mfrac></>)
     } else if (group && common && aligned) {
-      const outside = blocks.flatMap(o => o.terms(o.e).filter(t => !internal(t.acting)))
+      const outside = blocks.flatMap(o => o.terms(o.e).filter(t => !internal(t.acting, o)))
       result = section('Adding the equations (internal forces cancel)',
         <><mi>a</mi><mo>=</mo><mfrac>
           <mrow>{sum(outside)}</mrow>
@@ -120,14 +131,14 @@ export default function Equations({ scene, ids, poses, senses, hl, setHl }: Prop
         const across: Vec = o.surf ? { x: -Math.sin(rad(o.surf.angle)), y: Math.cos(rad(o.surf.angle)) }
           : o.projectile ? { x: 0, y: 1 } : { x: 1, y: 0 }
         const other = o.terms(across)
-        const friction = o.s.forces.find(f => f.kind === 'friction')
-        const normalForce = o.s.forces.find(f => f.kind === 'normal')
+        const friction = o.s.forces.find(f => f.key === 'f')
+        const normalForce = o.s.forces.find(f => f.key === 'N')
         const size = (f?: Acting) => (f ? Math.hypot(f.fx, f.fy) : 0)
         const where = o.surf ? 'along the surface' : o.projectile ? 'horizontal' : 'vertical'
         return (
           <Fragment key={o.id}>
             {(o.terms(o.e).length > 0 || !rest) && section(`${title}${rest ? 'Equilibrium' : 'Newton’s second law'}, ${where} (${o.dir} +)`,
-              <>{sum(o.terms(o.e))}<mo>=</mo>{rest ? <mn>0</mn> : <>{o.mass}{o.projectile ? named('a', 'x') : <mi>a</mi>}</>}</>,
+              <>{sum(o.terms(o.e))}<mo>=</mo>{rest ? <mn>0</mn> : <>{o.mass}{o.projectile ? named('a', 'x') : common ? <mi>a</mi> : named('a', o.sub)}</>}</>,
               `m = ${o.b.mass} kg,  g = ${G} m/s²${o.surf?.angle ? `,  θ = ${Math.abs(o.surf.angle)}°` : ''}`)}
             {(o.surf || o.projectile || other.length > 0) && section(
               `${title}${o.surf ? 'Equilibrium, normal to the surface' : o.projectile ? 'Newton’s second law, vertical (up +)' : 'Horizontal'}`,
@@ -143,6 +154,22 @@ export default function Equations({ scene, ids, poses, senses, hl, setHl }: Prop
       {group && common && section(`Blocks ${blocks.map(o => blockName(scene, o.id)).join(', ')} move together`,
         <>{blocks.map(o => <Fragment key={o.id}>{named('a', o.sub)}<mo>=</mo></Fragment>)}<mi>a</mi></>)}
       {result}
+      {impacts.filter(hit => ids.some(id => hit.J[id])).map(hit => (
+        <section key={hit.t}>
+          <h3>Impulse at t = {hit.t.toFixed(2)} s</h3>
+          <math display="block">
+            <mo>∑</mo><mi>J</mi><mo>=</mo><mo>∑</mo><mi>m</mi><mo>Δ</mo><mi>v</mi>
+          </math>
+          <p className="num">{ids.flatMap(id => {
+            const J = hit.J[id], dv = hit.dv[id]
+            const name = many ? ` ${blockName(scene, id)}` : ''
+            return [
+              ...(J ? [`J${name} = ${Math.hypot(J.x, J.y).toFixed(2)} N·s`] : []),
+              ...(dv ? [`Δv${name} = (${two(dv.x)}, ${two(dv.y)}) m/s`] : []),
+            ]
+          }).join('\n')}</p>
+        </section>
+      ))}
       <section>
         <h3>Values now</h3>
         <p className="num">{[...new Set(values.filter(Boolean))].join('\n')}</p>

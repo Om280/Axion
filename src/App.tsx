@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import Canvas, { H, pxPerNewton, toWorld, W, type Ghost } from './Canvas.tsx'
 import Equations, { groupOf } from './equations.tsx'
+import Trail from './Trail.tsx'
 import {
-  alongPath, axisOf, baseOf, BH, directionName, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate, surfaceOf,
+  alongPath, axisOf, baseOf, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
   type Block, type Sample, type Scene, type Surface, type Pulley, type Vec,
 } from './physics.ts'
-import { emptyScene, EXAMPLES, newBlock, parseScene, placeBlock, placePulley, placeSurface, uid } from './scene.ts'
+import { anchorSpring, emptyScene, EXAMPLES, newBlock, parseScene, placeBlock, placePulley, placeSurface, uid } from './scene.ts'
 import { appliedColor, blockName, COLORS, symbolOf } from './symbols.ts'
 
 const SAVE_KEY = 'axion-scene'
 const round = (v: number, step: number) => Math.round(v / step) * step
 
-type Tool = 'block' | 'surface' | 'incline' | 'force' | 'string' | 'pulley'
+type Tool = 'block' | 'surface' | 'incline' | 'force' | 'string' | 'pulley' | 'spring'
 const ICONS: Record<string, ReactNode> = {
   Block: <rect x="5" y="7" width="14" height="11" />,
   Surface: <path d="M3 17H21M5 21l3-4M11 21l3-4M17 21l3-4" />,
@@ -22,14 +23,20 @@ const ICONS: Record<string, ReactNode> = {
   Spring: <path d="M3 12h3l2-5 3 10 3-10 3 10 2-5h2" />,
 }
 
-function load(): Scene {
+const HOME = { x: 0, y: 0, w: W }
+
+function load(): { scene: Scene; problem: string } {
+  let saved: string | null = null
   try {
-    const saved = localStorage.getItem(SAVE_KEY)
-    if (saved) return parseScene(saved)
+    saved = localStorage.getItem(SAVE_KEY)
+    if (saved) return { scene: parseScene(saved), problem: '' }
   } catch (e) {
+    // autosave is about to overwrite it, so keep a copy of what could not be read
+    try { if (saved) localStorage.setItem(`${SAVE_KEY}-backup`, saved) } catch { /* storage is unavailable */ }
     console.warn('Saved scene ignored:', e)
+    return { scene: EXAMPLES.Incline(), problem: 'Your saved setup could not be read. A copy is kept under "axion-scene-backup".' }
   }
-  return EXAMPLES.Incline()
+  return { scene: EXAMPLES.Incline(), problem: '' }
 }
 
 /** a new surface centred on p */
@@ -80,7 +87,9 @@ function Graph({ title, values, t, duration }: { title: string; values: number[]
 }
 
 export default function App() {
-  const [scene, setScene] = useState(load)
+  const [initial] = useState(load)
+  const [scene, setScene] = useState(initial.scene)
+  const [view, setView] = useState(HOME)
   const [past, setPast] = useState<Scene[]>([])
   const [future, setFuture] = useState<Scene[]>([])
   const [selected, setSelected] = useState<string | null>(() => scene.blocks[0]?.id ?? null)
@@ -88,9 +97,9 @@ export default function App() {
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [ghost, setGhost] = useState<Ghost | null>(null)
-  /** string being tied: the picks made so far */
-  const [tying, setTying] = useState<{ a?: string; over?: string } | null>(null)
-  const [message, setMessage] = useState('')
+  /** string or spring being tied: the picks made so far */
+  const [tying, setTying] = useState<{ kind: 'string' | 'spring'; a?: string; over?: string } | null>(null)
+  const [message, setMessage] = useState(initial.problem)
   const svg = useRef<SVGSVGElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const lastEdit = useRef(0)
@@ -148,8 +157,9 @@ export default function App() {
       surfaces: s.surfaces.filter(x => x.id !== id),
       pulleys: s.pulleys.filter(x => x.id !== id),
       strings: s.strings.filter(l => ![l.id, l.a, l.b, l.over].includes(id)),
-      // blocks on a removed surface stay where they were, in the air
-      blocks: s.blocks.filter(b => b.id !== id).map(b => (b.surf === id ? { ...b, surf: null, ...baseOf(s, b) } : b)),
+      springs: s.springs.filter(k => ![k.id, k.a, k.b].includes(id)),
+      // blocks whose support is removed stay where they were, in the air
+      blocks: s.blocks.filter(b => b.id !== id).map(b => (b.surf === id || b.on === id ? { ...b, surf: null, on: null, s: 0, ...baseOf(s, b) } : b)),
     }))
   }
   const duplicate = () => {
@@ -200,6 +210,22 @@ export default function App() {
   /** client coordinates to canvas pixels */
   const local = (e: { clientX: number; clientY: number }) =>
     new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.current!.getScreenCTM()!.inverse())
+
+  const zoom = (factor: number, about?: Vec) => setView(v => {
+    const w = Math.min(W * 2.5, Math.max(W / 4, v.w * factor))
+    const p = about ?? { x: v.x + v.w / 2, y: v.y + (v.w * H) / W / 2 }
+    return { w, x: p.x - ((p.x - v.x) * w) / v.w, y: p.y - ((p.y - v.y) * w) / v.w }
+  })
+  useEffect(() => {
+    // React's wheel listener is passive, and the page must not scroll while zooming
+    const el = svg.current!
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault()
+      zoom(Math.exp(e.deltaY * 0.0012), local(e))
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
   const world = (e: { clientX: number; clientY: number }) => { const p = local(e); return toWorld(p.x, p.y) }
   const inside = (e: PointerEvent) => {
     const r = svg.current!.getBoundingClientRect()
@@ -219,13 +245,13 @@ export default function App() {
 
   const addForce = (b: Block) => {
     lastEdit.current = 0
-    patchBlock(b.id, { forces: [...b.forces, { id: uid(), mag: 5, angle: 0 }] })
+    patchBlock(b.id, { forces: [...b.forces, { id: uid(), mag: 5, angle: 0, at: null }] })
     setSelected(b.id)
   }
   const add = (tool: Tool, p: Vec) => {
     lastEdit.current = 0
     if (tool === 'force') {
-      const hit = scene.blocks.find(b => Math.hypot(p.x - baseOf(scene, b).x, p.y - baseOf(scene, b).y - BH / 2) < 0.6)
+      const hit = scene.blocks.find(b => Math.abs(p.x - baseOf(scene, b).x) < b.w / 2 && Math.abs(p.y - baseOf(scene, b).y - BH / 2) < BH)
       const target = hit ?? scene.blocks.find(b => b.id === selected)
       if (target) addForce(target)
       else setMessage('Drop a force onto a block.')
@@ -248,22 +274,52 @@ export default function App() {
   const pick = (kind: 'block' | 'pulley', id: string) => {
     if (!tying) return false
     if (kind === 'pulley') {
-      if (tying.a) setTying({ ...tying, over: id })
-    } else if (!tying.a) setTying({ a: id })
+      if (tying.a && tying.kind === 'string') setTying({ ...tying, over: id })
+    } else if (!tying.a) setTying({ ...tying, a: id })
     else if (tying.a !== id) {
-      const link = { id: uid(), a: tying.a, b: id, over: tying.over ?? null }
+      const a = tying.a
       lastEdit.current = 0
-      edit(s => ({ ...s, strings: [...s.strings, link] }))
+      if (tying.kind === 'string') {
+        const link = { id: uid(), a, b: id, over: tying.over ?? null }
+        edit(s => ({ ...s, strings: [...s.strings, link] }))
+        setSelected(id)
+      } else {
+        const [from, to] = [a, id].map(i => {
+          const b = scene.blocks.find(b => b.id === i)!
+          return centreAt(baseOf(scene, b), frameAngle(scene, b))
+        })
+        const spring = { id: uid(), a, b: id, x: 0, y: 0, k: 20, L0: Math.min(20, Math.max(0.05, Math.hypot(to.x - from.x, to.y - from.y))) }
+        edit(s => ({ ...s, springs: [...s.springs, spring] }))
+        setSelected(spring.id)
+      }
       setTying(null)
-      setSelected(id)
     }
     return true
+  }
+
+  /** a press on empty canvas fixes a spring's far end, pans on drag, or deselects */
+  const emptyDown = (e: ReactPointerEvent) => {
+    if (tying?.kind === 'spring' && tying.a) {
+      const spring = anchorSpring(scene, scene.blocks.find(b => b.id === tying.a)!, world(e))
+      lastEdit.current = 0
+      edit(s => ({ ...s, springs: [...s.springs, spring] }))
+      setTying(null)
+      return setSelected(spring.id)
+    }
+    const from = { x: e.clientX, y: e.clientY }
+    const start = view
+    const scale = svg.current!.getScreenCTM()!.a
+    let moved = false
+    drag(ev => {
+      moved ||= Math.hypot(ev.clientX - from.x, ev.clientY - from.y) > 4
+      if (moved) setView({ ...start, x: start.x - (ev.clientX - from.x) / scale, y: start.y - (ev.clientY - from.y) / scale })
+    }, () => { if (!moved) setSelected(null) })
   }
 
   const toolDown = (tool: Tool) => (e: ReactPointerEvent) => {
     e.preventDefault()
     rewind()
-    if (tool === 'string') return setTying(tying ? null : {})
+    if (tool === 'string' || tool === 'spring') return setTying(tying?.kind === tool ? null : { kind: tool })
     setTying(null)
     drag(ev => {
       if (!inside(ev) || tool === 'force') setGhost(null)
@@ -294,8 +350,8 @@ export default function App() {
     if (pick('block', b.id)) return e.stopPropagation()
     const from = baseOf(scene, b)
     dragObject(e, b.id, (dx, dy) => {
-      const { surf, s, x, y } = placeBlock(scene, b, { x: from.x + dx, y: from.y + dy })
-      patchBlock(b.id, { surf, s, x, y })
+      const { surf, on, s, x, y } = placeBlock(scene, b, { x: from.x + dx, y: from.y + dy })
+      patchBlock(b.id, { surf, on, s, x, y })
     })
   }
   const surfaceDown = (e: ReactPointerEvent, s: Surface) =>
@@ -315,7 +371,7 @@ export default function App() {
     rewind()
     lastEdit.current = 0
     const b = scene.blocks.find(b => b.id === blockId)!
-    const ref = surfaceOf(scene, b.surf)?.angle ?? 0
+    const ref = frameAngle(scene, b)
     drag(ev => {
       const p = local(ev)
       const dx = p.x - centre.x, dy = centre.y - p.y
@@ -347,6 +403,7 @@ export default function App() {
   const surface = scene.surfaces.find(s => s.id === selected)
   const pulley = scene.pulleys.find(p => p.id === selected)
   const link = scene.strings.find(l => l.id === selected)
+  const spring = scene.springs.find(k => k.id === selected)
   const group = block ? groupOf(scene, poses, block.id) : []
 
   let graphs: ReactNode = <p className="empty">Select a block to see its graphs.</p>
@@ -355,7 +412,7 @@ export default function App() {
     const d = senses[block.id]
     const { v, x } = alongPath(scene, block.id, samples, d)
     const axis = `${directionName(axisOf(scene, block.id, samples[0]), d)} +`
-    const flying = samples.some(s => s.surf === null && axisOf(scene, block.id, s).x === 1)
+    const flying = samples.some(s => s.surf === null && s.on === null && axisOf(scene, block.id, s).x === 1)
     graphs = <>
       <Graph title={`Velocity (${axis}), m/s`} t={t} duration={run.duration} values={v} />
       <Graph title={`Displacement (${axis}), m`} t={t} duration={run.duration} values={x} />
@@ -364,10 +421,13 @@ export default function App() {
   }
 
   // how a block's initial velocity and given acceleration are measured
-  const hanging = block && !block.surf && scene.strings.some(l => l.a === block.id || l.b === block.id)
-  const surfAngle = surfaceOf(scene, block?.surf ?? null)?.angle
+  const resting = block && (block.surf || block.on)
+  const hanging = block && !resting && scene.strings.some(l => l.a === block.id || l.b === block.id)
+  const surfAngle = block && resting ? frameAngle(scene, block) : undefined
   const alongName = surfAngle === undefined ? (hanging ? 'up +' : 'right +') : surfAngle > 0 ? 'up-slope +' : surfAngle < 0 ? 'down-slope +' : 'right +'
-  const hint = tying && (!tying.a ? 'String: click the first block.' : tying.over ? 'Now click the second block.' : 'Click a pulley to pass over it, or the second block.')
+  const hint = tying && (!tying.a ? `${tying.kind === 'string' ? 'String' : 'Spring'}: click the first block.`
+    : tying.kind === 'spring' ? 'Click a second block, or empty space to fix the other end.'
+    : tying.over ? 'Now click the second block.' : 'Click a pulley to pass over it, or the second block.')
 
   return (
     <main>
@@ -391,20 +451,21 @@ export default function App() {
         <input ref={file} type="file" accept=".json,application/json" hidden
           onChange={e => { importScene(e.target.files?.[0]); e.target.value = '' }} />
         <button onClick={exportScene} title="Download this setup as a file">Export</button>
+        <button onClick={() => setView(HOME)} title="Scroll to zoom, drag empty space to pan">Reset view</button>
         <button onClick={() => replace(emptyScene())}>Clear</button>
       </header>
       <nav aria-label="Objects">
         {Object.keys(ICONS).map(name => {
           const tool = name.toLowerCase() as Tool
-          const soon = name === 'Spring'
+          const joins = tool === 'string' || tool === 'spring'
           return (
-            <button key={name} disabled={soon} aria-pressed={tool === 'string' ? !!tying : undefined}
-              title={soon ? 'Coming next' : tool === 'string' ? 'Tie two blocks' : 'Drag onto the canvas'}
-              onPointerDown={soon ? undefined : toolDown(tool)}
+            <button key={name} aria-pressed={joins ? tying?.kind === tool : undefined}
+              title={joins ? 'Click, then pick what to join' : 'Drag onto the canvas'}
+              onPointerDown={toolDown(tool)}
               onClick={e => {
                 if (e.detail !== 0) return // keyboard only; the mouse drags
-                if (tool === 'string') setTying(tying ? null : {})
-                else add(tool, toWorld(W / 2, H / 2))
+                if (joins) setTying(tying?.kind === tool ? null : { kind: tool as 'string' | 'spring' })
+                else add(tool, toWorld(view.x + view.w / 2, view.y + (view.w * H) / W / 2))
               }}>
               <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.4">{ICONS[name]}</svg>{name}
             </button>
@@ -415,7 +476,9 @@ export default function App() {
         <Canvas scene={scene} poses={poses} selected={selected} group={group} ghost={ghost} svgRef={svg} hl={hl}
           onBlockDown={blockDown} onSurfaceDown={surfaceDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
           onStringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
-          onEmptyDown={() => setSelected(null)} />
+          onSpringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
+          onEmptyDown={emptyDown} view={view} impacts={run.impacts} t={t} />
+        <Trail off={playing || !!ghost} />
         <p className="notice" role="status">
           {hint || message || (run.conflict ? 'The given accelerations contradict the strings or contacts.' : '')}
         </p>
@@ -430,18 +493,19 @@ export default function App() {
           <li><i style={{ borderColor: COLORS.v }} />Velocity</li>
           <li><i style={{ borderColor: COLORS.a, borderTopStyle: 'dashed' }} />Acceleration</li>
         </ul>
-        {(block || surface || pulley || link) && (
+        {(block || surface || pulley || link || spring) && (
           <aside className="props" key={selected}>
-            <h2>{block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}` : surface ? 'Surface' : pulley ? 'Pulley' : 'String'}</h2>
+            <h2>{block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}` : surface ? 'Surface' : pulley ? 'Pulley' : spring ? 'Spring' : 'String'}</h2>
             {block && <>
               <Field label="mass" unit="kg" min={0.1} max={100} step={0.5} value={block.mass} onChange={mass => patchBlock(block.id, { mass })} />
+              <Field label="width" unit="m" min={0.4} max={5} step={0.2} value={block.w} onChange={w => patchBlock(block.id, { w })} />
               <Field label={<>μ<sub>s</sub></>} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.mus} onChange={mus => patchBlock(block.id, { mus, muk: Math.min(mus, block.muk) })} />
               <Field label={<>μ<sub>k</sub></>} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.muk} onChange={muk => patchBlock(block.id, { muk, mus: Math.max(muk, block.mus) })} />
               <h3>Motion ({alongName})</h3>
               {hanging
                 ? <Field label="initial v" unit="m/s" min={-30} max={30} step={0.5} value={block.vy0} onChange={vy0 => patchBlock(block.id, { vy0 })} />
                 : <Field label="initial v" unit="m/s" min={-30} max={30} step={0.5} value={block.v0} onChange={v0 => patchBlock(block.id, { v0 })} />}
-              {!block.surf && !hanging && <Field label="initial v↑" unit="m/s" min={-30} max={30} step={0.5} value={block.vy0} onChange={vy0 => patchBlock(block.id, { vy0 })} />}
+              {!resting && !hanging && <Field label="initial v↑" unit="m/s" min={-30} max={30} step={0.5} value={block.vy0} onChange={vy0 => patchBlock(block.id, { vy0 })} />}
               <label className="check">
                 <input type="checkbox" checked={block.accel !== null} onChange={e => patchBlock(block.id, { accel: e.target.checked ? 0 : null })} />
                 <span>Set acceleration</span>
@@ -453,7 +517,15 @@ export default function App() {
                 return (
                   <fieldset key={f.id}>
                     <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBlock(block.id, { forces: block.forces.filter(x => x.id !== f.id) })}>×</button></legend>
-                    <Field label="size" unit="N" min={0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
+                    <label className="kind">
+                      <span>type</span>
+                      <select value={f.at === null ? 'steady' : 'impulse'} onChange={e => set({ at: e.target.value === 'steady' ? null : 0.5 })}>
+                        <option value="steady">Steady</option>
+                        <option value="impulse">Instantaneous</option>
+                      </select>
+                    </label>
+                    <Field label="size" unit={f.at === null ? 'N' : 'N·s'} min={0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
+                    {f.at !== null && <Field label="at time" unit="s" min={0} max={9} step={0.1} value={f.at} onChange={at => set({ at })} />}
                     <Field label="angle" unit="°" min={-180} max={180} step={5} value={f.angle} onChange={angle => set({ angle })} />
                   </fieldset>
                 )
@@ -467,6 +539,14 @@ export default function App() {
             </>}
             {pulley && <p>Fixed, frictionless and massless. Drop it near the end of a surface to snap.</p>}
             {link && <p>Light and inextensible.</p>}
+            {spring && (() => {
+              const set = (p: Partial<typeof spring>) => edit(s => ({ ...s, springs: s.springs.map(k => (k.id === spring.id ? { ...k, ...p } : k)) }))
+              return <>
+                <Field label="k" unit="N/m" min={0.1} max={2000} step={5} value={spring.k} onChange={k => set({ k })} />
+                <Field label="natural" unit="m" min={0.05} max={20} step={0.1} value={spring.L0} onChange={L0 => set({ L0 })} />
+                <p>Light and ideal. A natural length different from the drawn one starts it stretched or compressed.</p>
+              </>
+            })()}
             <button onClick={() => remove(selected!)}>Delete</button>
           </aside>
         )}
@@ -481,7 +561,8 @@ export default function App() {
       <div className="equations">
         <h2>Equations</h2>
         {block
-          ? <Equations scene={scene} ids={group} poses={poses} senses={senses} hl={hl} setHl={setHl} />
+          ? <Equations scene={scene} ids={group} poses={poses} senses={senses} hl={hl} setHl={setHl}
+              impacts={run.impacts.filter(hit => t === 0 || hit.t <= t)} />
           : <section><p>Select a block to see its equations.</p></section>}
       </div>
     </main>
