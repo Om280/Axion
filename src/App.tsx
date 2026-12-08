@@ -107,6 +107,7 @@ export default function App() {
   const file = useRef<HTMLInputElement>(null)
   const lastEdit = useRef(0)
   const run = useMemo(() => simulate(scene), [scene])
+  const energy = useMemo(() => energies(scene, run), [scene, run])
   const senses = useMemo(() => sensesOf(scene, run), [scene, run])
 
   useEffect(() => {
@@ -416,7 +417,6 @@ export default function App() {
     const { v, x } = alongPath(scene, block.id, samples, d)
     const axis = `${directionName(axisOf(scene, block.id, samples[0]), d)} +`
     const flying = samples.some(s => s.surf === null && s.on === null && axisOf(scene, block.id, s).x === 1)
-    const energy = energies(scene, run)
     graphs = <>
       <Graph title={`Velocity (${axis}), m/s`} t={t} duration={run.duration} values={v} />
       <Graph title={`Displacement (${axis}), m`} t={t} duration={run.duration} values={x} />

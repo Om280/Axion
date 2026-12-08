@@ -167,6 +167,9 @@ export const gravitation: Lab = {
         o.bound && !o.crash
           ? ['Period', 'T = 2 π sqrt{[a^3|G M]}', `T = ${fmt(o.period / 60)} min,  other end of orbit ${fmt(o.other * p.rho)} Earth radii`]
           : ['Energy per unit mass', 'E = [v^2|2] − [G M|r]', o.bound ? 'bound, but the path meets the planet' : 'E ≥ 0: never returns'],
+        ['Energy of a satellite', 'E = K + U = − [G M m|2 a]', o.bound
+          ? 'for a circle K = −E and U = 2E; the binding energy is −E'
+          : 'unbound: E is zero or positive, so this closed-orbit form does not apply'],
         ['Now', 'F = [G M m|r^2]', `elapsed ${fmt((q.time * unit) / 60)} min`],
       ],
       curves: [

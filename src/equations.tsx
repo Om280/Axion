@@ -118,7 +118,7 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
       result = section('Result', <><mi>a</mi><mo>=</mo><mfrac><mrow>{sum(solved)}</mrow>{o.mass}</mfrac></>)
     } else if (group && common && aligned) {
       const outside = blocks.flatMap(o => o.terms(o.e).filter(t => !internal(t.acting, o)))
-      result = section('Adding the equations (internal forces cancel)',
+      result = section(wheels.length ? 'Adding the equations, with the pulley’s' : 'Adding the equations (internal forces cancel)',
         <><mi>a</mi><mo>=</mo><mfrac>
           <mrow>{sum(outside)}</mrow>
           <mrow>

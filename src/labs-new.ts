@@ -93,6 +93,8 @@ export const errorLab: Lab = {
         ['Errors of powers add', '[Δ g|g] = [Δ L|L] + 2 [Δ t|t]', `${(c.fraction * 100).toFixed(2)} %`],
         ['General rule', 'Z = [a^p b^q|c^r] ⇒ [Δ Z|Z] = p [Δ a|a] + q [Δ b|b] + r [Δ c|c]'],
         ['Result', 'g ± Δ g', `${c.g.toFixed(2)} ± ${c.dg.toFixed(2)} m/s²`],
+        ['Significant figures in products and quotients', '4.2 × 1.37 = 5.8', 'keep as many as the least precise factor has: 5.754 becomes 5.8'],
+        ['Significant figures in sums', '12.11 + 1.3 = 13.4', 'keep the fewest decimal places'],
       ],
       curves: [{ title: 'Percentage error in g', x: 'oscillations timed', from: 1, to: 100, at: p.n, f: n => pendulumError({ ...p, n, t: c.T * n }).fraction * 100 }],
     }
