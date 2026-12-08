@@ -5,6 +5,6 @@ type El = DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & { displa
 
 declare module 'react' {
   namespace JSX {
-    interface IntrinsicElements { math: El; mrow: El; mi: El; mn: El; mo: El; msub: El; mfrac: El }
+    interface IntrinsicElements { math: El; mrow: El; mi: El; mn: El; mo: El; msub: El; mfrac: El; msup: El; msqrt: El }
   }
 }

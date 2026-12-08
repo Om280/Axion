@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import Canvas, { H, pxPerNewton, toWorld, W, type Ghost } from './Canvas.tsx'
 import Equations, { groupOf } from './equations.tsx'
+import ModuleSelect from './ModuleSelect.tsx'
 import Trail from './Trail.tsx'
 import {
   alongPath, axisOf, baseOf, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
@@ -433,6 +434,7 @@ export default function App() {
     <main>
       <header>
         <b>Axion</b>
+        <ModuleSelect current="mechanics" />
         <button aria-pressed={!scene.smooth} onClick={() => { lastEdit.current = 0; edit(s => ({ ...s, smooth: !s.smooth })) }}>
           Friction {scene.smooth ? 'off' : 'on'}
         </button>
