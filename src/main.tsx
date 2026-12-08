@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import BenchBuilder from './BenchBuilder.tsx'
 import CircuitBuilder from './CircuitBuilder.tsx'
+import FieldsBuilder from './FieldsBuilder.tsx'
 import LabPage from './Lab.tsx'
 import ModuleSelect from './ModuleSelect.tsx'
 import { route } from './modules.ts'
@@ -13,12 +14,12 @@ const listen = (f: () => void) => {
   return () => removeEventListener('hashchange', f)
 }
 
-const BUILDERS = { mechanics: App, circuit: CircuitBuilder, bench: BenchBuilder }
+const BUILDERS = { mechanics: App, circuit: CircuitBuilder, bench: BenchBuilder, fields: FieldsBuilder }
 
 function Root() {
   const { module, experiment } = route(useSyncExternalStore(listen, () => location.hash))
   if (experiment?.builder) {
-    const Builder = BUILDERS[experiment.builder as keyof typeof BUILDERS]
+    const Builder = BUILDERS[experiment.builder]
     return <Builder />
   }
   if (experiment) {

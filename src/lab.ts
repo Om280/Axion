@@ -36,7 +36,7 @@ export const G = 9.8
 export const rad = (deg: number) => (deg * Math.PI) / 180
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 export const fmt = (v: number) =>
-  !Number.isFinite(v) ? '∞' : v !== 0 && (Math.abs(v) >= 1e5 || Math.abs(v) < 0.01) ? v.toExponential(2) : String(+v.toFixed(2))
+  !Number.isFinite(v) ? '∞' : Math.abs(v) < 1e-12 ? '0' : (Math.abs(v) >= 1e5 || Math.abs(v) < 0.01) ? v.toExponential(2) : String(+v.toFixed(2))
 
 export const defaults = (lab: Lab): P => Object.fromEntries(lab.controls.map(c => [c.key, c.value]))
 
