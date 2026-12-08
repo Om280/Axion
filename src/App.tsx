@@ -434,7 +434,7 @@ export default function App() {
     <main>
       <header>
         <b>Axion</b>
-        <ModuleSelect current="mechanics" />
+        <ModuleSelect />
         <button aria-pressed={!scene.smooth} onClick={() => { lastEdit.current = 0; edit(s => ({ ...s, smooth: !s.smooth })) }}>
           Friction {scene.smooth ? 'off' : 'on'}
         </button>

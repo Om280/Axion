@@ -81,11 +81,11 @@ function draw(s: Shape, i: number, onGrab: (i: number, e: PointerEvent) => void)
   return <text key={i} x={s.x} y={s.y} textAnchor="middle" fill={s.c ?? INK}>{s.s}</text>
 }
 
-const store = (id: string) => `axion-lab-${id}`
+type Props = { store: string; module: Module; title: string; lab: Lab }
 
-export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
+export default function LabPage({ store, module, title, lab }: Props) {
   const [p, setP] = useState(() => {
-    try { return fit(lab, JSON.parse(localStorage.getItem(store(module.id)) ?? '{}')) } catch { return defaults(lab) }
+    try { return fit(lab, JSON.parse(localStorage.getItem(`axion-lab-${store}`) ?? '{}')) } catch { return defaults(lab) }
   })
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -95,8 +95,8 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
   const duration = typeof lab.duration === 'function' ? lab.duration(p) : lab.duration ?? 0
 
   useEffect(() => {
-    try { localStorage.setItem(store(module.id), JSON.stringify(p)) } catch { /* private window: nothing to keep */ }
-  }, [module.id, p])
+    try { localStorage.setItem(`axion-lab-${store}`, JSON.stringify(p)) } catch { /* private window: nothing to keep */ }
+  }, [store, p])
 
   useEffect(() => {
     if (!playing) return
@@ -130,8 +130,8 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
     <main className={duration ? 'lab' : 'lab still'}>
       <header>
         <b>Axion</b>
-        <ModuleSelect current={module.id} />
-        <span>{module.experiment}</span>
+        <ModuleSelect />
+        <span>{module.experiments.length === 1 && title}</span>
         <button onClick={() => change(defaults(lab))}>Reset values</button>
       </header>
       <div className="controls">
@@ -149,10 +149,10 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
           </label>
         ))}
         <p className="scope">Covers: {module.covers}.</p>
-        <p className="scope">Not yet: {module.missing}.</p>
+        {module.missing && <p className="scope">Not yet: {module.missing}.</p>}
       </div>
       <div className="stage">
-        <svg ref={svg} className="canvas" viewBox="0 0 800 500" role="img" aria-label={module.experiment}
+        <svg ref={svg} className="canvas" viewBox="0 0 800 500" role="img" aria-label={title}
           onPointerMove={move} onPointerUp={() => { held.current = null }} onPointerCancel={() => { held.current = null }}>
           {frame.shapes.map((s, i) => draw(s, i, (index, e) => {
             held.current = index

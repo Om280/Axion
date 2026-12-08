@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
 import LabPage from './Lab.tsx'
 import ModuleSelect from './ModuleSelect.tsx'
-import { moduleFor } from './modules.ts'
+import { route } from './modules.ts'
 import './style.css'
 
 const listen = (f: () => void) => {
@@ -11,16 +11,25 @@ const listen = (f: () => void) => {
   return () => removeEventListener('hashchange', f)
 }
 
+const BUILDERS = { mechanics: App }
+
 function Root() {
-  const module = moduleFor(useSyncExternalStore(listen, () => location.hash))
-  if (module.id === 'mechanics') return <App />
-  if (module.lab) return <LabPage key={module.id} module={module} lab={module.lab} />
+  const { module, experiment } = route(useSyncExternalStore(listen, () => location.hash))
+  if (experiment?.builder) {
+    const Builder = BUILDERS[experiment.builder as keyof typeof BUILDERS]
+    return <Builder />
+  }
+  if (experiment) {
+    // the first experiment of a section keeps the section's own storage key, so earlier saved values still load
+    const key = experiment === module.experiments[0] ? module.id : `${module.id}-${experiment.id}`
+    return <LabPage key={key} store={key} module={module} title={experiment.title} lab={experiment.lab!} />
+  }
   return (
     <main className="planned">
-      <header><b>Axion</b><ModuleSelect current={module.id} /></header>
+      <header><b>Axion</b><ModuleSelect /></header>
       <article>
         <h1>{module.title}</h1>
-        <p>Not built yet. This section will cover {module.covers}.</p>
+        <p>Not built yet. This section will cover {module.missing}.</p>
       </article>
     </main>
   )

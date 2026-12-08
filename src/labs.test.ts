@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { defaults, fit, type P, type Shape } from './lab.ts'
 import { efflux, gas, orbit, rolling, wave } from './labs-mechanics.ts'
 import { circuit, field, image, lcr, particle, photo, slit } from './labs-em.ts'
-import { MODULES, moduleFor } from './modules.ts'
+import { MODULES, route } from './modules.ts'
 
 const near = (a: number, b: number, tol = 0.01) => assert.ok(Math.abs(a - b) < tol, `${a} != ${b}`)
 
@@ -98,8 +98,9 @@ test('photoelectric: sodium at 400 nm', () => {
 const numbers = (s: Shape) => Object.values(s).flat(2).filter(v => typeof v === 'number')
 
 test('every experiment draws finite numbers at its defaults and at the ends of every control', () => {
-  for (const { id, lab } of MODULES) {
+  for (const { id: section, experiments } of MODULES) for (const { id: name, lab } of experiments) {
     if (!lab) continue
+    const id = `${section}/${name}`
     const base = defaults(lab)
     const cases: P[] = [base]
     for (const c of lab.controls)
@@ -119,8 +120,9 @@ test('every experiment draws finite numbers at its defaults and at the ends of e
 })
 
 test('saved values are clamped, and unknown pages open Mechanics', () => {
-  const lab = MODULES.find(m => m.id === 'fluids')!.lab!
+  const lab = route('#/fluids').experiment.lab!
   assert.deepEqual(fit(lab, { H: 1e9, h: 'x' }), { H: 5, h: 1 })
-  assert.equal(moduleFor('#/nope').id, 'mechanics')
-  assert.equal(moduleFor('#/optics').id, 'optics')
+  assert.equal(route('#/nope').module.id, 'mechanics')
+  assert.equal(route('#/optics/nope').experiment.id, route('#/optics').module.experiments[0].id)
+  assert.equal(new Set(MODULES.map(m => m.id)).size, MODULES.length)
 })
