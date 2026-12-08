@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { G, simulate, type Block, type Sample, type Scene } from './physics.ts'
+import { energies, G, simulate, type Block, type Sample, type Scene } from './physics.ts'
 import { emptyScene, EXAMPLES, newBlock, parseScene } from './scene.ts'
 
 const near = (a: number, b: number, tol = 0.01) => assert.ok(Math.abs(a - b) < tol, `${a} != ${b}`)
@@ -105,4 +105,32 @@ test('blocks resting on each other in a loop are rejected', () => {
   const scene = EXAMPLES['Stacked blocks']()
   scene.blocks[1] = { ...scene.blocks[1], on: 'b1', surf: null }
   assert.throws(() => parseScene(JSON.stringify(scene)))
+})
+
+test('movable pulley: a_B = 2 a_A and 2T holds the movable block', () => {
+  const scene = EXAMPLES['Movable pulley']()
+  const run = simulate(scene)
+  const a = run.samples.b1[10], b = run.samples.b2[10]
+  const m1 = 6, m2 = 2
+  const expected = (9.8 * (m1 - 2 * m2)) / (m1 + 4 * m2) // downward acceleration of the movable block
+  assert.ok(Math.abs(a.ay + expected) < 0.01, `${a.ay} ${expected}`)
+  assert.ok(Math.abs(b.ay - 2 * expected) < 0.02, `${b.ay}`)
+  const tA = a.forces.find(f => f.kind === 'tension')!, tB = b.forces.find(f => f.kind === 'tension')!
+  assert.ok(Math.abs(tA.fy - 2 * tB.fy) < 0.05, `${tA.fy} ${tB.fy}`)
+  const e = energies(scene, run).E
+  assert.ok(Math.abs(e[100] - e[0]) < 0.3, `energy ${e[0]} ${e[100]}`)
+})
+
+test('heavy pulley: a = (m1 − m2) g / (m1 + m2 + M/2), unequal tensions, energy kept', () => {
+  const scene = EXAMPLES['Heavy pulley']()
+  const run = simulate(scene)
+  const a = run.samples.b1[20], b = run.samples.b2[20]
+  const expected = 9.8 / 7
+  assert.ok(Math.abs(a.ay + expected) < 0.01, `${a.ay}`)
+  assert.ok(Math.abs(b.ay - expected) < 0.01, `${b.ay}`)
+  const tA = a.forces.find(f => f.kind === 'tension')!.fy, tB = b.forces.find(f => f.kind === 'tension')!.fy
+  assert.ok(Math.abs(tA - tB - 2 * expected) < 0.05, `${tA} ${tB}`)
+  const e = energies(scene, run).E
+  assert.ok(Math.abs(e[150] - e[0]) < 0.3, `energy ${e[0]} ${e[150]}`)
+  assert.deepEqual(parseScene(JSON.stringify(scene)), scene)
 })

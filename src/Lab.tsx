@@ -138,7 +138,6 @@ export default function LabPage({ store, module, title, lab }: Props) {
           </label>
         ))}
         <p className="scope">Covers: {module.covers}.</p>
-        {module.missing && <p className="scope">Not yet: {module.missing}.</p>}
       </div>
       <div className="stage">
         <svg ref={svg} className="canvas" viewBox="0 0 800 500" role="img" aria-label={title}

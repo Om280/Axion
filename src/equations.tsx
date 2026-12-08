@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from 'react'
-import { axisOf, directionName, dot, G, rad, type Acting, type Impact, type Sample, type Scene, type Vec } from './physics.ts'
+import { axisOf, directionName, dot, falls, G, rad, wheelMass, type Acting, type Impact, type Sample, type Scene, type Vec } from './physics.ts'
 import { blockName, colorOf, symbolOf } from './symbols.ts'
 
 export type Highlight = { hl: string | null; setHl: (v: string | null) => void }
@@ -100,8 +100,17 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
   // adding the equations only cancels T and R when they lie along each block's axis
   const aligned = blocks.every(o => o.s.forces.filter(f => internal(f, o)).every(f => near(Math.abs(dot({ x: f.fx, y: f.fy }, o.e)), Math.hypot(f.fx, f.fy))))
 
+  const joined = scene.strings.filter(l => ids.includes(l.a))
+  const moving = joined.filter(l => falls(l) === 2)
+  const wheels = joined.filter(l => wheelMass(scene, l.over))
+  const accel = (id: string) => blocks.find(o => o.id === id)!.a
+  const tension = (id: string, link: string) => {
+    const f = poses[id].forces.find(f => f.key === link)
+    return f ? Math.hypot(f.fx, f.fy) : 0
+  }
+
   let result: ReactNode = null
-  if (!driven && !atRest) {
+  if (!driven && !atRest && !moving.length) {
     if (!group && !blocks[0].projectile) {
       const o = blocks[0]
       const solved = o.terms(o.e).map(t => (t.acting.kind === 'friction'
@@ -112,7 +121,10 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
       result = section('Adding the equations (internal forces cancel)',
         <><mi>a</mi><mo>=</mo><mfrac>
           <mrow>{sum(outside)}</mrow>
-          <mrow>{blocks.map((o, i) => <Fragment key={o.id}>{i > 0 && <mo>+</mo>}{o.mass}</Fragment>)}</mrow>
+          <mrow>
+            {blocks.map((o, i) => <Fragment key={o.id}>{i > 0 && <mo>+</mo>}{o.mass}</Fragment>)}
+            {wheels.map(l => <Fragment key={l.id}><mo>+</mo><mfrac><mi>M</mi><mn>2</mn></mfrac></Fragment>)}
+          </mrow>
         </mfrac></>)
     }
   }
@@ -153,6 +165,17 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
       })}
       {group && common && section(`Blocks ${blocks.map(o => blockName(scene, o.id)).join(', ')} move together`,
         <>{blocks.map(o => <Fragment key={o.id}>{named('a', o.sub)}<mo>=</mo></Fragment>)}<mi>a</mi></>)}
+      {moving.map(l => (
+        <Fragment key={l.id}>{section('Movable pulley: the string’s length is fixed',
+          <>{named('a', blockName(scene, l.b))}<mo>=</mo><mn>2</mn>{named('a', blockName(scene, l.a))}</>,
+          `${two(Math.abs(accel(l.b)))} and ${two(Math.abs(accel(l.a)))} m/s²`)}</Fragment>
+      ))}
+      {wheels.map(l => (
+        <Fragment key={l.id}>{section('Pulley with mass (a disc, no slipping)',
+          <>{[l.a, l.b].sort((x, y) => tension(y, l.id) / (y === l.a ? falls(l) : 1) - tension(x, l.id) / (x === l.a ? falls(l) : 1))
+            .map((id, i) => <Fragment key={id}>{i > 0 && <mo>−</mo>}{named('T', blockName(scene, id))}</Fragment>)}<mo>=</mo><mfrac><mrow><mi>M</mi><mi>a</mi></mrow><mn>2</mn></mfrac></>,
+          `M = ${wheelMass(scene, l.over) * 2} kg:  ${two(tension(l.a, l.id) / falls(l))} N and ${two(tension(l.b, l.id))} N`)}</Fragment>
+      ))}
       {result}
       {impacts.filter(hit => ids.some(id => hit.J[id])).map(hit => (
         <section key={hit.t}>

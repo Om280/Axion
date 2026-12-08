@@ -31,6 +31,16 @@ export const EXAMPLES: Record<string, () => Scene> = {
     blocks: [newBlock({ id: 'b1', mass: 3, x: 5.05, y: 2.5 }), newBlock({ id: 'b2', mass: 2, x: 5.95, y: 1 })],
     strings: [{ id: 't', a: 'b1', b: 'b2', over: 'p' }],
   }),
+  'Movable pulley': () => emptyScene({
+    pulleys: [{ id: 'p', x: 5.5, y: 5 }],
+    blocks: [newBlock({ id: 'b1', mass: 6, x: 5.5 - PULLEY_R, y: 2.2 }), newBlock({ id: 'b2', mass: 2, x: 5.5 + PULLEY_R, y: 2.5 })],
+    strings: [{ id: 't', a: 'b1', b: 'b2', over: 'p', movable: true }],
+  }),
+  'Heavy pulley': () => emptyScene({
+    pulleys: [{ id: 'p', x: 5.5, y: 5, mass: 4 }],
+    blocks: [newBlock({ id: 'b1', mass: 3, x: 5.5 - PULLEY_R, y: 2.2 }), newBlock({ id: 'b2', mass: 2, x: 5.5 + PULLEY_R, y: 2.2 })],
+    strings: [{ id: 't', a: 'b1', b: 'b2', over: 'p' }],
+  }),
   'Table and hanging block': () => {
     const table: Surface = { id: 's1', x: 1, y: 3.5, len: 6, angle: 0 }
     const p = pulleyAtEnd(table, 1)
@@ -174,7 +184,10 @@ export function parseScene(text: string): Scene {
   const surfaces = list(raw.surfaces, 'surfaces').map(s => ({
     id: id(s.id), x: num(s.x, -50, 50, 'x'), y: num(s.y, 0, 50, 'y'), len: num(s.len, 0.5, 20, 'length'), angle: num(s.angle, -80, 80, 'angle'),
   }))
-  const pulleys = list(raw.pulleys, 'pulleys').map(p => ({ id: id(p.id), x: num(p.x, -50, 50, 'x'), y: num(p.y, -50, 50, 'y') }))
+  const pulleys = list(raw.pulleys, 'pulleys').map(p => ({
+    id: id(p.id), x: num(p.x, -50, 50, 'x'), y: num(p.y, -50, 50, 'y'),
+    ...(p.mass ? { mass: num(p.mass, 0.1, 100, 'pulley mass') } : {}),
+  }))
   const blocks = list(raw.blocks, 'blocks').map((b): Block => ({
     id: id(b.id),
     mass: num(b.mass, 0.1, 100, 'mass'),
@@ -197,7 +210,7 @@ export function parseScene(text: string): Scene {
   const strings = list(raw.strings, 'strings').map(l => {
     const a = ref(l.a, blocks, 'block'), b = ref(l.b, blocks, 'block')
     if (a === b) bad('a string needs two different blocks')
-    return { id: id(l.id), a, b, over: l.over === null ? null : ref(l.over, pulleys, 'pulley') }
+    return { id: id(l.id), a, b, over: l.over === null ? null : ref(l.over, pulleys, 'pulley'), ...(l.movable === true ? { movable: true } : {}) }
   })
   for (const b of blocks) {
     const seen = new Set([b.id])

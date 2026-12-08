@@ -3,7 +3,7 @@ import Canvas, { H, pxPerNewton, toWorld, W, type Ghost } from './Canvas.tsx'
 import Equations, { groupOf } from './equations.tsx'
 import ModuleSelect from './ModuleSelect.tsx'
 import Trail from './Trail.tsx'
-import {
+import { energies,
   alongPath, axisOf, baseOf, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
   type Block, type Sample, type Scene, type Surface, type Pulley, type Vec,
 } from './physics.ts'
@@ -64,13 +64,14 @@ function Field({ label, value, min, max, step, unit, disabled, onChange }: { lab
   )
 }
 
-function Graph({ title, values, t, duration }: { title: string; values: number[]; t: number; duration: number }) {
+function Graph({ title, values, t, duration, extra = [] }: { title: ReactNode; values: number[]; t: number; duration: number; extra?: { values: number[]; color: string }[] }) {
   const end = sampleIndex(values, duration)
   const shown = values.slice(0, end + 1)
-  const lo = Math.min(0, ...shown), hi = Math.max(1, ...shown)
+  const all = [...shown, ...extra.flatMap(s => s.values.slice(0, end + 1))]
+  const lo = Math.min(0, ...all), hi = Math.max(1, ...all)
   const x = (time: number) => 44 + (time / duration) * 300
   const y = (v: number) => 108 - ((v - lo) / (hi - lo)) * 88
-  const points = shown.flatMap((v, i) => (i % 4 === 0 || i === end ? [`${x(sampleTime(i))},${y(v)}`] : []))
+  const path = (series: number[]) => series.slice(0, end + 1).flatMap((v, i) => (i % 4 === 0 || i === end ? [`${x(sampleTime(i))},${y(v)}`] : [])).join(' ')
   return (
     <figure>
       <figcaption>{title} <b>{values[sampleIndex(values, t)].toFixed(2)}</b></figcaption>
@@ -80,7 +81,8 @@ function Graph({ title, values, t, duration }: { title: string; values: number[]
         <text x="38" y={y(0) + 4} textAnchor="end">0</text>
         {lo < 0 && <text x="38" y={y(lo) + 4} textAnchor="end">{lo.toFixed(1)}</text>}
         <text x="344" y="127" textAnchor="end">{duration.toFixed(1)} s</text>
-        <polyline fill="none" stroke={COLORS.v} strokeWidth="2" points={points.join(' ')} />
+        <polyline fill="none" stroke={COLORS.v} strokeWidth="2" points={path(values)} />
+        {extra.map(s => <polyline key={s.color} fill="none" stroke={s.color} strokeWidth="2" points={path(s.values)} />)}
         <path d={`M${x(t)} 14V114`} stroke="#A9C7F5" />
       </svg>
     </figure>
@@ -414,10 +416,13 @@ export default function App() {
     const { v, x } = alongPath(scene, block.id, samples, d)
     const axis = `${directionName(axisOf(scene, block.id, samples[0]), d)} +`
     const flying = samples.some(s => s.surf === null && s.on === null && axisOf(scene, block.id, s).x === 1)
+    const energy = energies(scene, run)
     graphs = <>
       <Graph title={`Velocity (${axis}), m/s`} t={t} duration={run.duration} values={v} />
       <Graph title={`Displacement (${axis}), m`} t={t} duration={run.duration} values={x} />
       {flying && <Graph title="Vertical velocity (up +), m/s" t={t} duration={run.duration} values={samples.map(s => s.vy)} />}
+      <Graph t={t} duration={run.duration} values={energy.K} extra={[{ values: energy.U, color: COLORS.a }, { values: energy.E, color: '#A9C7F5' }]}
+        title={<>Energy, J: <span style={{ color: COLORS.v }}>K</span> <span style={{ color: COLORS.a }}>U</span> <span style={{ color: '#A9C7F5' }}>K+U</span></>} />
     </>
   }
 
@@ -539,8 +544,26 @@ export default function App() {
               <Field label="θ" unit="°" min={-80} max={80} step={5} value={surface.angle} onChange={angle => patchSurface(surface.id, { angle })} />
               <Field label="length" unit="m" min={0.5} max={20} step={0.5} value={surface.len} onChange={len => patchSurface(surface.id, { len })} />
             </>}
-            {pulley && <p>Fixed, frictionless and massless. Drop it near the end of a surface to snap.</p>}
-            {link && <p>Light and inextensible.</p>}
+            {pulley && <>
+              <Field label="mass" unit="kg" min={0} max={100} step={0.5} value={pulley.mass ?? 0}
+                onChange={mass => edit(s => ({ ...s, pulleys: s.pulleys.map(p => (p.id === pulley.id ? { ...p, mass: mass >= 0.1 ? mass : undefined } : p)) }))} />
+              <p>Fixed axle, no friction. Mass 0 is an ideal pulley; otherwise it is a uniform disc. Drop it near the end of a surface to snap.</p>
+            </>}
+            {link && <>
+              {link.over && <label className="kind">
+                <span>movable</span>
+                <select value={link.movable ? link.a : ''} onChange={e => {
+                  // the movable end is stored as end a
+                  const id = e.target.value
+                  edit(s => ({ ...s, strings: s.strings.map(l => (l.id !== link.id ? l
+                    : { id: l.id, over: l.over, a: id === l.b ? l.b : l.a, b: id === l.b ? l.a : l.b, ...(id ? { movable: true } : {}) })) }))
+                }}>
+                  <option value="">None</option>
+                  {[link.a, link.b].map(id => <option key={id} value={id}>Pulley on block {blockName(scene, id)}</option>)}
+                </select>
+              </label>}
+              <p>Light and inextensible. A movable pulley is light and hangs the block on two lengths of string; use it on a hanging block.</p>
+            </>}
             {spring && (() => {
               const set = (p: Partial<typeof spring>) => edit(s => ({ ...s, springs: s.springs.map(k => (k.id === spring.id ? { ...k, ...p } : k)) }))
               return <>

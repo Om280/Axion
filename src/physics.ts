@@ -29,8 +29,15 @@ export type Block = {
 }
 /** b is another block, or null for an end fixed at (x, y) */
 export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number }
-export type Pulley = { id: string; x: number; y: number }
-export type Link = { id: string; a: string; b: string; over: string | null }
+/** mass is for a uniform disc wheel; absent or 0 is an ideal massless pulley */
+export type Pulley = { id: string; x: number; y: number; mass?: number }
+/** movable: block a hangs from a light movable pulley, so two lengths of string hold it (over a fixed pulley only) */
+export type Link = { id: string; a: string; b: string; over: string | null; movable?: boolean }
+export const falls = (l: Link) => (l.movable && l.over ? 2 : 1)
+/** I/R² of a pulley wheel */
+export const wheelMass = (scene: Scene, id: string | null) => (scene.pulleys.find(p => p.id === id)?.mass ?? 0) / 2
+/** rim speed (positive feeds string to side a) and how much string has been fed that way */
+type Wheel = { u: number; wound: number; a0: number; b0: number }
 export type Scene = {
   v: 1
   /** true switches all friction off without losing the blocks' coefficients */
@@ -52,7 +59,7 @@ export type Sample = {
 }
 /** the velocity change each block got from impulses delivered at time t */
 export type Impact = { t: number; dv: Record<string, Vec>; J: Record<string, Vec> }
-export type Run = { samples: Record<string, Sample[]>; duration: number; conflict: boolean; impacts: Impact[] }
+export type Run = { samples: Record<string, Sample[]>; duration: number; conflict: boolean; impacts: Impact[]; wheelEnergy: number[] }
 export type Vec = { x: number; y: number }
 
 export const GROUND: Surface = { id: 'ground', x: -200, y: 0, len: 400, angle: 0 }
@@ -111,8 +118,9 @@ const unit = (from: Vec, to: Vec): Vec => {
 export function stringGeometry(scene: Scene, l: Link, a: Vec, b: Vec) {
   const p = scene.pulleys.find(p => p.id === l.over)
   const [pa, pb] = p ? rimPoints(p, a, b) : [b, a]
-  const length = p ? Math.hypot(a.x - pa.x, a.y - pa.y) + Math.hypot(b.x - pb.x, b.y - pb.y) : Math.hypot(a.x - b.x, a.y - b.y)
-  return { pa, pb, length, ua: unit(pa, a), ub: unit(pb, b) }
+  const sideA = p ? Math.hypot(a.x - pa.x, a.y - pa.y) : Math.hypot(a.x - b.x, a.y - b.y)
+  const sideB = p ? Math.hypot(b.x - pb.x, b.y - pb.y) : 0
+  return { pa, pb, sideA: falls(l) * sideA, sideB, length: falls(l) * sideA + sideB, ua: unit(pa, a), ub: unit(pb, b) }
 }
 
 const isTied = (scene: Scene, id: string) => scene.strings.some(l => l.a === id || l.b === id)
@@ -136,7 +144,7 @@ type State = {
  * One time step for every live block: returns the new velocities and records the forces.
  * With `kicks`, it instead resolves instantaneous impulses: no time passes, so steady forces do nothing.
  */
-function solve(scene: Scene, live: State[], lengths: number[], time: number, kicks?: Map<State, Vec>) {
+function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<string, Wheel>, time: number, kicks?: Map<State, Vec>) {
   const slipping = new Set<State>()
   for (;;) {
     const bodies = live.map(s => {
@@ -195,9 +203,14 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number, kic
       const a = bodies.find(o => o.s.b.id === l.a), b = bodies.find(o => o.s.b.id === l.b)
       if (!a || !b) return []
       const g = stringGeometry(scene, l, a.centre, b.centre)
-      const slack = lengths[i] - g.length
-      // largest rate the string may lengthen at; negative pulls a stretched string back
-      return [{ id: l.id, a, b, ua: g.ua, ub: g.ub, limit: (slack > 0 ? slack : slack * 0.1) / DT, j: 0 }]
+      // largest rate a length may grow at; negative pulls a stretched string back
+      const rate = (slack: number) => (slack > 0 ? slack : slack * 0.1) / DT
+      const wheel = wheels.get(l.id)
+      return [{
+        id: l.id, a, b, ua: g.ua, ub: g.ub, n: falls(l), limit: rate(lengths[i] - g.length), j: 0, jb: 0,
+        // a wheel with mass lets the two sides carry different tensions, so each side is its own constraint
+        wheel: wheel && { u: wheel.u, I: wheelMass(scene, l.over), limitA: rate(wheel.a0 + wheel.wound - g.sideA), limitB: rate(wheel.b0 - wheel.wound - g.sideB) },
+      }]
     })
 
     const contacts = bodies.flatMap((a, i) => bodies.slice(i + 1).flatMap(other => {
@@ -212,7 +225,7 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number, kic
       return [{ low, high, t: a.t, target, j: 0 }]
     }))
 
-    const impulses = () => [...bodies.flatMap(o => [o.jn, o.jf, o.jd]), ...strings.map(c => c.j), ...contacts.map(c => c.j)]
+    const impulses = () => [...bodies.flatMap(o => [o.jn, o.jf, o.jd]), ...strings.flatMap(c => [c.j, c.jb]), ...contacts.map(c => c.j)]
     for (let it = 0; it < ITERATIONS; it++) {
       const before = impulses()
       for (const o of bodies) {
@@ -240,11 +253,25 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number, kic
         }
       }
       for (const c of strings) {
-        const rate = dot(c.ua, { x: c.a.vx, y: c.a.vy }) + dot(c.ub, { x: c.b.vx, y: c.b.vy })
-        const j = Math.max(0, c.j + (rate - c.limit) / (1 / c.a.s.b.mass + 1 / c.b.s.b.mass))
-        push(c.a, c.ua, c.j - j)
-        push(c.b, c.ub, c.j - j)
+        const va = dot(c.ua, { x: c.a.vx, y: c.a.vy }), vb = dot(c.ub, { x: c.b.vx, y: c.b.vy })
+        const ma = c.a.s.b.mass, mb = c.b.s.b.mass, w = c.wheel
+        let j: number, jb = 0
+        if (!w) {
+          j = Math.max(0, c.j + (c.n * va + vb - c.limit) / ((c.n * c.n) / ma + 1 / mb))
+        } else {
+          // the two sides share the wheel: solve them together, dropping a side that goes slack
+          const ka = (c.n * c.n) / ma + 1 / w.I, kb = 1 / mb + 1 / w.I, k = -1 / w.I
+          const da = c.n * va - w.u - w.limitA, db = vb + w.u - w.limitB
+          j = c.j + (kb * da - k * db) / (ka * kb - k * k)
+          jb = c.jb + (ka * db - k * da) / (ka * kb - k * k)
+          if (j < 0) { j = 0; jb = Math.max(0, c.jb + (db - k * -c.j) / kb) }
+          else if (jb < 0) { jb = 0; j = Math.max(0, c.j + (da - k * -c.jb) / ka) }
+          w.u += (j - c.j - (jb - c.jb)) / w.I
+        }
+        push(c.a, c.ua, c.n * (c.j - j))
+        push(c.b, c.ub, w ? c.jb - jb : c.j - j)
         c.j = j
+        c.jb = jb
       }
       for (const c of contacts) {
         const rel = (c.high.vx - c.low.vx) * c.t.x + (c.high.vy - c.low.vy) * c.t.y
@@ -279,8 +306,13 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number, kic
       }
     }
     for (const c of strings) {
-      add(c.a, c.id, 'tension', c.ua, -c.j)
-      add(c.b, c.id, 'tension', c.ub, -c.j)
+      add(c.a, c.id, 'tension', c.ua, -c.n * c.j)
+      add(c.b, c.id, 'tension', c.ub, -(c.wheel ? c.jb : c.j))
+      const wheel = wheels.get(c.id)
+      if (wheel && c.wheel) {
+        if (!kicks) wheel.wound += ((wheel.u + c.wheel.u) / 2) * DT
+        wheel.u = c.wheel.u
+      }
     }
     for (const c of contacts) {
       add(c.high, c.low.s.b.id, 'contact', c.t, c.j)
@@ -374,10 +406,11 @@ function shareVelocities(scene: Scene, states: State[]) {
       const b = states.find(s => s.b.id === (l.a === a.b.id ? l.b : l.a))!
       const g = stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle))
       const [mine, theirs] = l.a === a.b.id ? [g.ua, g.ub] : [g.ub, g.ua]
+      const [mineFalls, theirFalls] = l.a === a.b.id ? [falls(l), 1] : [1, falls(l)]
       const { axis } = startMotion(scene, b.b)
       const along = dot(axis, theirs)
       if (Math.abs(along) < 0.1) continue
-      const speed = -dot({ x: a.vx, y: a.vy }, mine) / along
+      const speed = (-mineFalls * dot({ x: a.vx, y: a.vy }, mine)) / (theirFalls * along)
       if (known.has(b)) {
         if (Math.abs(dot({ x: b.vx, y: b.vy }, axis) - speed) > 0.01) conflict = true
         continue
@@ -454,6 +487,14 @@ export function simulate(scene: Scene): Run {
     const [a, b] = [l.a, l.b].map(id => states.find(s => s.b.id === id)!)
     return stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle)).length
   })
+  const wheels = new Map<string, Wheel>()
+  for (const l of scene.strings) {
+    if (!wheelMass(scene, l.over)) continue
+    const [a, b] = [l.a, l.b].map(id => states.find(s => s.b.id === id)!)
+    const g = stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle))
+    wheels.set(l.id, { u: falls(l) * dot(g.ua, { x: a.vx, y: a.vy }), wound: 0, a0: g.sideA, b0: g.sideB })
+  }
+  const wheelEnergy: number[] = []
   const limit = bounds(scene)
   const impacts: Impact[] = []
   const latest = Math.max(0, ...scene.blocks.flatMap(b => b.forces.map(f => f.at ?? 0)))
@@ -474,7 +515,7 @@ export function simulate(scene: Scene): Run {
     }
     if (kicks.size) {
       const impact: Impact = { t: i * DT, dv: {}, J: {} }
-      for (const o of solve(scene, live, lengths, i * DT, kicks)) {
+      for (const o of solve(scene, live, lengths, wheels, i * DT, kicks)) {
         impact.dv[o.s.b.id] = { x: o.vx - o.s.vx, y: o.vy - o.s.vy }
         const j = kicks.get(o.s)
         if (j) impact.J[o.s.b.id] = j
@@ -484,7 +525,8 @@ export function simulate(scene: Scene): Run {
       impacts.push(impact)
     }
 
-    const bodies = solve(scene, live, lengths, i * DT)
+    wheelEnergy.push(scene.strings.reduce((sum, l) => sum + 0.5 * wheelMass(scene, l.over) * (wheels.get(l.id)?.u ?? 0) ** 2, 0))
+    const bodies = solve(scene, live, lengths, wheels, i * DT)
     for (const o of bodies) {
       const s = o.s
       const sum = (k: 'fx' | 'fy') => o.forces.reduce((t, f) => t + f[k], 0) / s.b.mass
@@ -502,7 +544,7 @@ export function simulate(scene: Scene): Run {
     for (const s of live) {
       const c = centreAt(s, s.angle)
       const atPulley = scene.strings.some(l => (l.a === s.b.id || l.b === s.b.id) &&
-        scene.pulleys.some(p => p.id === l.over && Math.hypot(c.x - p.x, c.y - p.y) < PULLEY_R + s.b.w / 2))
+        scene.pulleys.some(p => p.id === l.over && Math.hypot(c.x - p.x, c.y - p.y) < PULLEY_R + s.b.w / 2 + (l.movable && l.a === s.b.id ? 0.6 : 0)))
       // the run ends for everything on the same strings
       if ((atPulley && i > 0) || s.x < limit.lo || s.x > limit.hi || s.y < -0.5) {
         const group = tied(scene, s.b.id)
@@ -512,7 +554,7 @@ export function simulate(scene: Scene): Run {
   }
   const samples = Object.fromEntries(states.map(s => [s.b.id, s.out]))
   // impulses still to come keep the run going
-  return { samples, duration: Math.min(MAX_T, Math.max(2, last + 0.25, latest + 1)), conflict, impacts }
+  return { samples, duration: Math.min(MAX_T, Math.max(2, last + 0.25, latest + 1)), conflict, impacts, wheelEnergy }
 }
 
 export const sampleIndex = (r: unknown[], t: number) => Math.min(r.length - 1, Math.round(t / DT))
@@ -581,4 +623,27 @@ export function alongPath(scene: Scene, id: string, r: Sample[], d: number) {
   let sum = 0
   const x = v.map((now, i) => (i ? (sum += ((now + v[i - 1]) / 2) * DT) : 0))
   return { v, x }
+}
+
+/** kinetic energy, potential energy (gravity from the ground, plus springs) and their sum, per time step */
+export function energies(scene: Scene, run: Run) {
+  const n = Math.max(1, ...scene.blocks.map(b => run.samples[b.id].length))
+  const K: number[] = [], U: number[] = []
+  for (let i = 0; i < n; i++) {
+    const at = new Map(scene.blocks.map(b => [b.id, run.samples[b.id][Math.min(i, run.samples[b.id].length - 1)]]))
+    const centre = (id: string) => centreAt(at.get(id)!, at.get(id)!.angle)
+    let k = run.wheelEnergy[Math.min(i, run.wheelEnergy.length - 1)] ?? 0, u = 0
+    for (const b of scene.blocks) {
+      const s = at.get(b.id)!
+      k += 0.5 * b.mass * (s.vx ** 2 + s.vy ** 2)
+      u += b.mass * G * centre(b.id).y
+    }
+    for (const spring of scene.springs) {
+      const a = centre(spring.a), b = spring.b ? centre(spring.b) : spring
+      u += 0.5 * spring.k * (Math.hypot(a.x - b.x, a.y - b.y) - spring.L0) ** 2
+    }
+    K.push(k)
+    U.push(u)
+  }
+  return { K, U, E: K.map((k, i) => k + U[i]) }
 }

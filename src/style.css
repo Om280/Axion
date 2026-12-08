@@ -98,10 +98,6 @@ figure svg { flex: 1; min-height: 0; width: 100%; }
 .axis-line { stroke: var(--line); vector-effect: non-scaling-stroke; }
 .curve { fill: none; stroke: #7FD1AE; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .cursor { stroke: var(--blue); vector-effect: non-scaling-stroke; }
-main.planned { display: block; }
-main.planned header { height: 52px; }
-main.planned article { max-width: 520px; margin: 15vh auto; padding: 0 20px; color: var(--mute); line-height: 1.6; }
-main.planned h1 { color: var(--ink); font-weight: 500; }
 
 main.builder.still { grid-template-rows: 52px minmax(0, 1fr) 0 170px; }
 .part { cursor: move; stroke: var(--ink); stroke-width: 1.8; fill: none; color: var(--ink); }

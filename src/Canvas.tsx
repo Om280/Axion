@@ -1,6 +1,6 @@
 import type { PointerEvent, Ref } from 'react'
 import {
-  baseOf, BH, centreAt, frameAngle, G, PULLEY_R, pointAt, rad, stringGeometry, worldForces,
+  baseOf, BH, centreAt, falls, frameAngle, G, PULLEY_R, pointAt, rad, stringGeometry, worldForces,
   type Block, type Impact, type Pulley, type Sample, type Scene, type Surface, type Vec,
 } from './physics.ts'
 import { appliedColor, blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
@@ -174,17 +174,27 @@ export default function Canvas(props: Props) {
         const g = stringGeometry(scene, l, a, b)
         const [A, B, pa, pb] = [a, b, g.pa, g.pb].map(screen)
         let d = `M${A.x} ${A.y}L${B.x} ${B.y}`
+        let wheel: { x: number; y: number } | null = null
         if (over) {
           // the arc runs over the top of the wheel from the left-hand side
           const turn = (q: Vec) => Math.atan2(over.x - q.x, over.y - q.y)
           const [left, right] = turn(a) >= turn(b) ? [pa, pb] : [pb, pa]
           const r = PULLEY_R * PPM
           d = `M${A.x} ${A.y}L${pa.x} ${pa.y}M${B.x} ${B.y}L${pb.x} ${pb.y}M${left.x} ${left.y}A${r} ${r} 0 0 1 ${right.x} ${right.y}`
+          if (falls(l) === 2) {
+            // movable pulley above block a: one length to the fixed wheel, the other up to a ceiling hook
+            const m = 0.2 * PPM, c = screen({ x: a.x, y: a.y + BH / 2 + 0.35 })
+            wheel = c
+            d = `M${A.x} ${A.y}L${c.x} ${c.y}M${c.x - m} ${c.y}A${m} ${m} 0 0 0 ${c.x + m} ${c.y}L${pa.x} ${pa.y}`
+              + `M${c.x - m} ${c.y}L${c.x - m} ${pa.y}M${c.x - m - 10} ${pa.y}L${c.x - m + 10} ${pa.y}`
+              + `M${B.x} ${B.y}L${pb.x} ${pb.y}M${left.x} ${left.y}A${r} ${r} 0 0 1 ${right.x} ${right.y}`
+          }
         }
         return (
           <g key={l.id} className="grab" onPointerDown={e => props.onStringDown(e, l.id)}>
             <path d={d} fill="none" stroke={selected === l.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === l.id ? 3 : 1.5} />
             <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
+            {wheel && <><circle cx={wheel.x} cy={wheel.y} r={0.2 * PPM} className="block" /><circle cx={wheel.x} cy={wheel.y} r={2} fill="#CFCABF" /></>}
           </g>
         )
       })}
