@@ -92,6 +92,7 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
   const svg = useRef<SVGSVGElement>(null)
   const held = useRef<number | null>(null)
   const frame = lab.view(p, t)
+  const duration = typeof lab.duration === 'function' ? lab.duration(p) : lab.duration ?? 0
 
   useEffect(() => {
     try { localStorage.setItem(store(module.id), JSON.stringify(p)) } catch { /* private window: nothing to keep */ }
@@ -101,14 +102,16 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
     if (!playing) return
     let last = performance.now()
     let id = requestAnimationFrame(function tick(now) {
-      setT(v => Math.min(lab.duration!, v + Math.max(0, now - last) / 1000))
+      // read the step now: React runs the updater later, after `last` has moved on
+      const step = Math.max(0, now - last) / 1000
       last = now
+      setT(v => Math.min(duration, v + step))
       id = requestAnimationFrame(tick)
     })
     return () => cancelAnimationFrame(id)
-  }, [playing, lab])
+  }, [playing, duration])
 
-  useEffect(() => { if (playing && t >= lab.duration!) setPlaying(false) }, [playing, t, lab])
+  useEffect(() => { if (playing && t >= duration) setPlaying(false) }, [playing, t, duration])
 
   const change = (next: Record<string, number>) => {
     setPlaying(false)
@@ -124,7 +127,7 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
   }
 
   return (
-    <main className={lab.duration ? 'lab' : 'lab still'}>
+    <main className={duration ? 'lab' : 'lab still'}>
       <header>
         <b>Axion</b>
         <ModuleSelect current={module.id} />
@@ -157,13 +160,13 @@ export default function LabPage({ module, lab }: { module: Module; lab: Lab }) {
           }))}
         </svg>
       </div>
-      {lab.duration && (
+      {duration > 0 && (
         <div className="transport">
-          <button className="play" onClick={() => { if (!playing && t >= lab.duration!) setT(0); setPlaying(!playing) }}>
+          <button className="play" onClick={() => { if (!playing && t >= duration) setT(0); setPlaying(!playing) }}>
             {playing ? '❚❚ Pause' : '▶ Play'}
           </button>
           <button onClick={() => { setPlaying(false); setT(0) }}>Reset</button>
-          <input type="range" aria-label="Time" min="0" max={lab.duration} step="0.01" value={t}
+          <input type="range" aria-label="Time" min="0" max={duration} step="any" value={t}
             onChange={e => { setPlaying(false); setT(+e.target.value) }} />
         </div>
       )}

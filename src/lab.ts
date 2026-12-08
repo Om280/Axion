@@ -25,7 +25,7 @@ export type Frame = { shapes: Shape[]; equations: Eq[]; curves: Curve[] }
 
 export type Lab = {
   controls: Control[]
-  duration?: number // seconds of playback; absent for static setups
+  duration?: number | ((p: P) => number) // seconds of playback; absent for static setups
   view: (p: P, t: number) => Frame
 }
 

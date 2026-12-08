@@ -101,11 +101,12 @@ test('every experiment draws finite numbers at its defaults and at the ends of e
   for (const { id, lab } of MODULES) {
     if (!lab) continue
     const base = defaults(lab)
-    const times: number[] = lab.duration ? [0, lab.duration / 3, lab.duration] : [0]
     const cases: P[] = [base]
     for (const c of lab.controls)
       for (const v of c.options ? c.options.map((_, i) => i) : [c.min!, c.max!]) cases.push({ ...base, [c.key]: v })
-    for (const p of cases)
+    for (const p of cases) {
+      const d = typeof lab.duration === 'function' ? lab.duration(p) : lab.duration
+      const times: number[] = d ? [0, d / 3, d] : [0]
       for (const t of times) {
         const frame = lab.view(p, t)
         const where = `${id} ${JSON.stringify(p)} t=${t}`
@@ -113,6 +114,7 @@ test('every experiment draws finite numbers at its defaults and at the ends of e
         for (const c of frame.curves) assert.ok(Number.isFinite(c.from) && Number.isFinite(c.to) && Number.isFinite(c.f((c.from + c.to) / 2)), `${c.title}: ${where}`)
         assert.ok(frame.equations.every(e => !/NaN|undefined/.test(e.join(' '))), `equation: ${where}`)
       }
+    }
   }
 })
 

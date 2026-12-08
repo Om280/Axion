@@ -18,7 +18,7 @@ export function rolling(p: P) {
 }
 
 export const rotation: Lab = {
-  duration: 3,
+  duration: p => rolling(p).time,
   controls: [
     { key: 'body', label: 'Body', value: 2, options: BODIES },
     { key: 'theta', label: 'Incline angle', unit: '°', value: 30, min: 5, max: 60, step: 1 },
