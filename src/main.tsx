@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
+import CircuitBuilder from './CircuitBuilder.tsx'
 import LabPage from './Lab.tsx'
 import ModuleSelect from './ModuleSelect.tsx'
 import { route } from './modules.ts'
@@ -11,7 +12,7 @@ const listen = (f: () => void) => {
   return () => removeEventListener('hashchange', f)
 }
 
-const BUILDERS = { mechanics: App }
+const BUILDERS = { mechanics: App, circuit: CircuitBuilder }
 
 function Root() {
   const { module, experiment } = route(useSyncExternalStore(listen, () => location.hash))

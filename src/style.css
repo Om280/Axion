@@ -102,3 +102,11 @@ main.planned { display: block; }
 main.planned header { height: 52px; }
 main.planned article { max-width: 520px; margin: 15vh auto; padding: 0 20px; color: var(--mute); line-height: 1.6; }
 main.planned h1 { color: var(--ink); font-weight: 500; }
+
+main.builder.still { grid-template-rows: 52px minmax(0, 1fr) 0 170px; }
+.part { cursor: move; stroke: var(--ink); stroke-width: 1.8; fill: none; color: var(--ink); }
+.part.on { stroke: var(--blue); }
+.canvas .part text { stroke: none; fill: var(--ink); font-size: 15px; }
+.ghost.part { pointer-events: none; }
+.hint { color: var(--mute); font-size: 12px; padding: 8px 16px; }
+.notice { position: absolute; left: 12px; bottom: 8px; margin: 0; background: var(--panel); border: 1px solid var(--line); padding: 6px 10px; border-radius: 4px; }

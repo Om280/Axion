@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node --test src/physics.test.ts src/features.test.ts src/labs.test.ts"
+    "test": "node --test src/physics.test.ts src/features.test.ts src/labs.test.ts src/circuit.test.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { clamp, defaults, fit, fmt, INK, type Curve, type Lab, type Shape } from './lab.ts'
 import ModuleSelect from './ModuleSelect.tsx'
+import { Transport, useClock } from './Shell.tsx'
 import type { Module } from './modules.ts'
 
 /** a_{x}, v^2, [top|bottom], sqrt{…}, {group}; letters side by side make one name (sin), so space variables apart */
-function Maths({ src }: { src: string }) {
+export function Maths({ src }: { src: string }) {
   const tokens = src.match(/\d+(\.\d+)?|[A-Za-zͰ-Ͽ]+|\S/g) ?? []
   let i = 0
   const seq = (end: string): ReactNode[] => {
@@ -36,7 +37,7 @@ function Maths({ src }: { src: string }) {
   return <math display="block">{seq('')}</math>
 }
 
-function Plot({ title, from, to, f, at, x }: Curve) {
+export function Plot({ title, from, to, f, at, x }: Curve) {
   const pts = Array.from({ length: 201 }, (_, i) => {
     const u = from + ((to - from) * i) / 200
     return [u, f(u)] as const
@@ -48,7 +49,7 @@ function Plot({ title, from, to, f, at, x }: Curve) {
   const py = (v: number) => 76 - ((v - lo) / span) * 72
   return (
     <figure>
-      <figcaption>{title} {at !== undefined && <b className="num">{fmt(f(at))}</b>}</figcaption>
+      <figcaption>{title} {at !== undefined && <b className="num">{fmt(Math.abs(f(at)) < 1e-6 ? 0 : f(at))}</b>}</figcaption>
       <svg viewBox="0 0 200 80" preserveAspectRatio="none" role="img" aria-label={`${title} against ${x}`}>
         <line x1="0" y1={py(0)} x2="200" y2={py(0)} className="axis-line" />
         <polyline points={pts.map(([u, v]) => `${px(u)},${py(v)}`).join(' ')} className="curve" />
@@ -87,35 +88,18 @@ export default function LabPage({ store, module, title, lab }: Props) {
   const [p, setP] = useState(() => {
     try { return fit(lab, JSON.parse(localStorage.getItem(`axion-lab-${store}`) ?? '{}')) } catch { return defaults(lab) }
   })
-  const [t, setT] = useState(0)
-  const [playing, setPlaying] = useState(false)
   const svg = useRef<SVGSVGElement>(null)
   const held = useRef<number | null>(null)
-  const frame = lab.view(p, t)
   const duration = typeof lab.duration === 'function' ? lab.duration(p) : lab.duration ?? 0
+  const clock = useClock(duration)
+  const frame = lab.view(p, clock.t)
 
   useEffect(() => {
     try { localStorage.setItem(`axion-lab-${store}`, JSON.stringify(p)) } catch { /* private window: nothing to keep */ }
   }, [store, p])
 
-  useEffect(() => {
-    if (!playing) return
-    let last = performance.now()
-    let id = requestAnimationFrame(function tick(now) {
-      // read the step now: React runs the updater later, after `last` has moved on
-      const step = Math.max(0, now - last) / 1000
-      last = now
-      setT(v => Math.min(duration, v + step))
-      id = requestAnimationFrame(tick)
-    })
-    return () => cancelAnimationFrame(id)
-  }, [playing, duration])
-
-  useEffect(() => { if (playing && t >= duration) setPlaying(false) }, [playing, t, duration])
-
   const change = (next: Record<string, number>) => {
-    setPlaying(false)
-    setT(0)
+    clock.seek(0)
     setP(old => fit(lab, { ...old, ...next }))
   }
 
@@ -160,16 +144,7 @@ export default function LabPage({ store, module, title, lab }: Props) {
           }))}
         </svg>
       </div>
-      {duration > 0 && (
-        <div className="transport">
-          <button className="play" onClick={() => { if (!playing && t >= duration) setT(0); setPlaying(!playing) }}>
-            {playing ? '❚❚ Pause' : '▶ Play'}
-          </button>
-          <button onClick={() => { setPlaying(false); setT(0) }}>Reset</button>
-          <input type="range" aria-label="Time" min="0" max={duration} step="any" value={t}
-            onChange={e => { setPlaying(false); setT(+e.target.value) }} />
-        </div>
-      )}
+      {duration > 0 && <Transport clock={clock} />}
       <div className="graphs">{frame.curves.map(c => <Plot key={c.title} {...c} />)}</div>
       <aside className="equations">
         <h2>Equations</h2>
