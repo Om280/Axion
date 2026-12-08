@@ -39,6 +39,7 @@ export const MODULES: Module[] = [
     'fringe width, intensity, shift due to a slab', 'diffraction, polarisation'),
   m('modern', 'Modern physics', 'Photoelectric effect', modern,
     'photon energy, work function, stopping potential', 'atomic spectra, de Broglie waves, nuclear physics'),
+  planned('energy', 'Work, energy and power', 'the work–energy theorem, power, potential-energy curves and conservation of energy'),
   planned('units', 'Units and measurement', 'dimensions, errors, vernier calipers and screw gauge'),
   planned('solids', 'Properties of solids', 'stress, strain and elastic moduli'),
   planned('em-waves', 'Electromagnetic waves', 'displacement current and the spectrum'),

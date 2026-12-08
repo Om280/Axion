@@ -13,7 +13,7 @@ Build. Understand. Experiment. A virtual physics lab for JEE Main and Advanced s
 
 - **Mechanics** is the full workspace: drag in blocks, surfaces, pulleys, strings, springs and forces, and get free-body diagrams, equations, motion and graphs. Setups autosave and can be exported and imported.
 - **One experiment each** for rotation, gravitation, fluids, thermodynamics, waves, electrostatics, current electricity, magnetism, alternating current, ray optics, wave optics and modern physics. Each section states what it does not cover yet.
-- **Not built yet:** units and measurement, properties of solids, electromagnetic waves, semiconductors.
+- **Not built yet:** work, energy and power, units and measurement, properties of solids, electromagnetic waves, semiconductors.
 
 ## Layout
 
