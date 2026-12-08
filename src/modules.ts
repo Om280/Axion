@@ -3,6 +3,7 @@ import type { Lab } from './lab.ts'
 import { fluids, gravitation, rotation, thermodynamics, waves } from './labs-mechanics.ts'
 import { alternating, current, electrostatics, magnetism, modern, rayOptics, waveOptics } from './labs-em.ts'
 import { bankedLab, collisionLab, lineMotionLab, loopLab, projectileLab, riverLab, workLab } from './labs-energy.ts'
+import { calorimetryLab, conductionLab, dimensionLab, diodeLab, displacementLab, errorLab, gaugeLab, logicLab, optoLab, radiationLab, rectifierLab, spectrumLab, wireLab } from './labs-new.ts'
 
 /** an experiment is either a Lab or one of the builders (drawn by a component of the same name) */
 export type Experiment = { id: string; title: string; lab?: Lab; builder?: 'mechanics' | 'circuit' | 'bench' | 'fields' }
@@ -68,10 +69,27 @@ export const MODULES: Module[] = [
   m('modern', 'Modern physics',
     'photon energy, work function, stopping potential', 'atomic spectra, de Broglie waves, nuclear physics',
     exp('photoelectric', 'Photoelectric effect', modern)),
-  m('units', 'Units and measurement', '', 'dimensions, errors, vernier calipers and screw gauge'),
-  m('solids', 'Properties of solids', '', 'stress, strain and elastic moduli'),
-  m('em-waves', 'Electromagnetic waves', '', 'displacement current and the spectrum'),
-  m('semiconductors', 'Semiconductors', '', 'diodes and logic gates'),
+  m('units', 'Units and measurement',
+    'vernier calipers, screw gauge, zero error, errors in measurement, dimensions and dimensional analysis', '',
+    exp('gauges', 'Vernier calipers and screw gauge', gaugeLab),
+    exp('errors', 'Errors with a pendulum', errorLab),
+    exp('dimensions', 'Dimensions', dimensionLab)),
+  m('solids', 'Solids and heat',
+    'stress, strain and elastic moduli, thermal expansion, calorimetry, latent heat, conduction, radiation, Newton’s law of cooling', '',
+    exp('wire', 'Stretching a wire', wireLab),
+    exp('calorimetry', 'Method of mixtures', calorimetryLab),
+    exp('conduction', 'Heat through a wall', conductionLab),
+    exp('radiation', 'Radiation and cooling', radiationLab)),
+  m('em-waves', 'Electromagnetic waves',
+    'displacement current, transverse nature of EM waves, intensity, the spectrum and its uses', '',
+    exp('displacement', 'Displacement current', displacementLab),
+    exp('spectrum', 'Waves and the spectrum', spectrumLab)),
+  m('semiconductors', 'Semiconductors',
+    'diode and Zener characteristics, rectifiers, LED, photodiode, solar cell, logic gates', '',
+    exp('diode', 'Diode characteristics', diodeLab),
+    exp('rectifier', 'Rectifier', rectifierLab),
+    exp('opto', 'LED and solar cell', optoLab),
+    exp('logic', 'Logic gates', logicLab)),
 ]
 
 /** `#/module` or `#/module/experiment`; anything unknown falls back to the first */

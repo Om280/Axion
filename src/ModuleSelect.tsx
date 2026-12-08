@@ -6,11 +6,7 @@ export default function ModuleSelect() {
   return (
     <>
       <select className="modules" aria-label="Section" value={module.id} onChange={e => { location.hash = `/${e.target.value}` }}>
-        {['Sections', 'Not built yet'].map((group, i) => (
-          <optgroup key={group} label={group}>
-            {MODULES.filter(m => !m.experiments.length === !!i).map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
-          </optgroup>
-        ))}
+        {MODULES.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
       </select>
       {module.experiments.length > 1 && (
         <select className="modules" aria-label="Experiment" value={experiment.id} onChange={e => { location.hash = `/${module.id}/${e.target.value}` }}>

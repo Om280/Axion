@@ -23,7 +23,12 @@ export function Maths({ src }: { src: string }) {
     }
     if (t === 'sqrt') { i++; return <msqrt>{seq('}')}</msqrt> }
     if (/^\d/.test(t)) return <mn>{t}</mn>
-    if (/^[A-Za-zͰ-Ͽ]/.test(t)) return <mi>{t}</mi>
+    if (/^[A-Za-zͰ-Ͽ]/.test(t)) {
+      // two words side by side are words, not a product of symbols: keep them apart
+      const next = /^[A-Za-zͰ-Ͽ]*/.exec(tokens[i] ?? '')![0].length
+      const gap = t.length > 1 && next > 1 && Math.max(t.length, next) > 2
+      return gap ? <mrow><mi>{t}</mi><mspace width="0.35em" /></mrow> : <mi>{t}</mi>
+    }
     return <mo>{t}</mo>
   }
   const item = (): ReactNode => {
