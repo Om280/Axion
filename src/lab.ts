@@ -50,3 +50,20 @@ export function fit(lab: Lab, raw: unknown): P {
     return [c.key, clamp(v, c.min!, c.max!)]
   }))
 }
+
+// ---- shorthand for writing experiments ----
+
+export const slider = (key: string, label: string, value: number, min: number, max: number, step: number, unit = ''): Control =>
+  ({ key, label, value, min, max, step, unit })
+export const pick = (key: string, label: string, options: string[], value = 0): Control => ({ key, label, value, options })
+
+type Extra = { w?: number; dash?: boolean }
+export const line = (x1: number, y1: number, x2: number, y2: number, c = INK, o: Extra = {}): Shape => ({ k: 'line', x1, y1, x2, y2, c, ...o })
+export const arrow = (x1: number, y1: number, x2: number, y2: number, c = INK, label = '', o: Extra = {}): Shape => ({ k: 'arrow', x1, y1, x2, y2, c, label, w: 2, ...o })
+export const text = (x: number, y: number, s: string, c = INK): Shape => ({ k: 'text', x, y, s, c })
+export const circle = (x: number, y: number, r: number, fill = 'none', c = INK): Shape => ({ k: 'circle', x, y, r, fill, c })
+export const rect = (x: number, y: number, width: number, height: number, fill = 'none', c = INK): Shape => ({ k: 'rect', x, y, width, height, fill, c })
+export const path = (pts: [number, number][], c = INK, o: Extra & { fill?: string } = {}): Shape => ({ k: 'path', pts, c, ...o })
+/** n + 1 evenly spaced samples of a point function over [from, to] */
+export const trail = (from: number, to: number, n: number, at: (u: number) => [number, number]): [number, number][] =>
+  Array.from({ length: n + 1 }, (_, i) => at(from + ((to - from) * i) / n))

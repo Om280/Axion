@@ -125,4 +125,5 @@ test('saved values are clamped, and unknown pages open Mechanics', () => {
   assert.equal(route('#/nope').module.id, 'mechanics')
   assert.equal(route('#/optics/nope').experiment.id, route('#/optics').module.experiments[0].id)
   assert.equal(new Set(MODULES.map(m => m.id)).size, MODULES.length)
+  for (const m of MODULES) assert.equal(new Set(m.experiments.map(e => e.id)).size, m.experiments.length, m.id)
 })

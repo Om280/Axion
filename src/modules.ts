@@ -2,6 +2,7 @@
 import type { Lab } from './lab.ts'
 import { fluids, gravitation, rotation, thermodynamics, waves } from './labs-mechanics.ts'
 import { alternating, current, electrostatics, magnetism, modern, rayOptics, waveOptics } from './labs-em.ts'
+import { bankedLab, collisionLab, lineMotionLab, loopLab, projectileLab, riverLab, workLab } from './labs-energy.ts'
 
 /** an experiment is either a Lab or one of the builders (drawn by a component of the same name) */
 export type Experiment = { id: string; title: string; lab?: Lab; builder?: 'mechanics' | 'circuit' | 'bench' | 'fields' }
@@ -16,6 +17,17 @@ export const MODULES: Module[] = [
     'Newton’s laws, friction, inclines, strings and pulleys, springs, collisions, impulse, projectiles',
     'movable and massive pulleys, circular motion, energy graphs',
     { id: 'builder', title: 'Build and solve block systems', builder: 'mechanics' }),
+  m('kinematics', 'Kinematics',
+    'straight-line motion and its graphs, projectiles, relative velocity, circular motion on banked roads', '',
+    exp('projectile', 'Projectile motion', projectileLab),
+    exp('line', 'Motion in a straight line', lineMotionLab),
+    exp('river', 'Boat crossing a river', riverLab),
+    exp('banked', 'Banked road', bankedLab)),
+  m('energy', 'Work, energy and power',
+    'work by variable forces, work–energy theorem, power, vertical circle, collisions in one and two dimensions', '',
+    exp('work', 'Work by a variable force', workLab),
+    exp('circle', 'Motion in a vertical circle', loopLab),
+    exp('collisions', 'Collisions', collisionLab)),
   m('rotation', 'Rotational motion',
     'moment of inertia, rolling without slipping, rolling with sliding', 'torque on rigid bodies, angular momentum, toppling',
     exp('rolling', 'Rolling down an incline', rotation)),
@@ -56,7 +68,6 @@ export const MODULES: Module[] = [
   m('modern', 'Modern physics',
     'photon energy, work function, stopping potential', 'atomic spectra, de Broglie waves, nuclear physics',
     exp('photoelectric', 'Photoelectric effect', modern)),
-  m('energy', 'Work, energy and power', '', 'work–energy theorem, power, potential-energy curves, conservation of energy'),
   m('units', 'Units and measurement', '', 'dimensions, errors, vernier calipers and screw gauge'),
   m('solids', 'Properties of solids', '', 'stress, strain and elastic moduli'),
   m('em-waves', 'Electromagnetic waves', '', 'displacement current and the spectrum'),
