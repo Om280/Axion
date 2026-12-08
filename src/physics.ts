@@ -2,15 +2,17 @@
 // All blocks are solved together by projected Gauss-Seidel on impulses, so friction,
 // strings and contacts need no per-setup formulas.
 export const G = 9.8
+/** BW is the default block width */
 export const BW = 0.8, BH = 0.6, PULLEY_R = 0.45
 const DT = 1 / 240
 const MAX_T = 10
 const REST = 1e-6
-const ITERATIONS = 80
+const ITERATIONS = 200
 
 export type Surface = { id: string; x: number; y: number; len: number; angle: number }
 /** angle is measured from the surface the block starts on (horizontal if it starts in the air) */
-export type Force = { id: string; mag: number; angle: number }
+/** at === null is a steady force in newtons; otherwise an impulse in N·s delivered at that time */
+export type Force = { id: string; mag: number; angle: number; at: number | null }
 export type Block = {
   id: string; mass: number; mus: number; muk: number
   /** initial velocity along the surface, or horizontal in the air */
@@ -20,7 +22,13 @@ export type Block = {
   /** a given acceleration along the surface, vertical if hanging, else horizontal; null when the forces decide it */
   accel: number | null
   surf: string | null; s: number; x: number; y: number; forces: Force[]
+  /** width in metres */
+  w: number
+  /** the block this one rests on; s is then its offset from that block's centre */
+  on: string | null
 }
+/** b is another block, or null for an end fixed at (x, y) */
+export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number }
 export type Pulley = { id: string; x: number; y: number }
 export type Link = { id: string; a: string; b: string; over: string | null }
 export type Scene = {
@@ -29,20 +37,25 @@ export type Scene = {
   smooth: boolean
   /** coefficient of restitution between blocks */
   e: number
-  surfaces: Surface[]; blocks: Block[]; pulleys: Pulley[]; strings: Link[]
+  surfaces: Surface[]; blocks: Block[]; pulleys: Pulley[]; strings: Link[]; springs: Spring[]
 }
 
-export type Kind = 'gravity' | 'applied' | 'normal' | 'friction' | 'tension' | 'contact' | 'drive'
-/** key is unique per block: g, N, f, drive, an applied force id, a string id or the other block's id */
+export type Kind = 'gravity' | 'applied' | 'normal' | 'friction' | 'tension' | 'contact' | 'drive' | 'spring'
+/**
+ * key is unique per block: g, N, f, drive, an applied force, string or spring id, or the other block's id
+ * for a side contact. N:<id> and f:<id> are the reactions from a block stacked on this one.
+ */
 export type Acting = { key: string; kind: Kind; fx: number; fy: number }
 export type Sample = {
   x: number; y: number; vx: number; vy: number; ax: number; ay: number
-  surf: string | null; sticking: boolean; forces: Acting[]
+  surf: string | null; on: string | null; angle: number; sticking: boolean; forces: Acting[]
 }
-export type Run = { samples: Record<string, Sample[]>; duration: number; conflict: boolean }
+/** the velocity change each block got from impulses delivered at time t */
+export type Impact = { t: number; dv: Record<string, Vec>; J: Record<string, Vec> }
+export type Run = { samples: Record<string, Sample[]>; duration: number; conflict: boolean; impacts: Impact[] }
 export type Vec = { x: number; y: number }
 
-export const GROUND: Surface = { id: 'ground', x: -30, y: 0, len: 80, angle: 0 }
+export const GROUND: Surface = { id: 'ground', x: -200, y: 0, len: 400, angle: 0 }
 
 export const rad = (d: number) => (d * Math.PI) / 180
 export const dot = (a: Vec, b: Vec) => a.x * b.x + a.y * b.y
@@ -51,19 +64,30 @@ export const normal = (s: Surface): Vec => ({ x: -Math.sin(rad(s.angle)), y: Mat
 export const pointAt = (s: Surface, d: number): Vec => ({ x: s.x + d * tangent(s).x, y: s.y + d * tangent(s).y })
 export const surfaceOf = (scene: Scene, id: string | null) =>
   id === GROUND.id ? GROUND : scene.surfaces.find(s => s.id === id)
+const along = (angle: number): Vec => ({ x: Math.cos(rad(angle)), y: Math.sin(rad(angle)) })
+const across = (angle: number): Vec => ({ x: -Math.sin(rad(angle)), y: Math.cos(rad(angle)) })
+/** the inclination of whatever the block starts on */
+export const frameAngle = (scene: Scene, b: Block): number => {
+  const under = scene.blocks.find(o => o.id === b.on)
+  return under ? frameAngle(scene, under) : surfaceOf(scene, b.surf)?.angle ?? 0
+}
 export const worldForces = (scene: Scene, b: Block) => {
-  const ref = surfaceOf(scene, b.surf)?.angle ?? 0
+  const ref = frameAngle(scene, b)
   return b.forces.map(f => ({ ...f, angle: f.angle + ref }))
 }
+/** a point on the top face of a block, `offset` along it from the middle */
+const topOf = (base: Vec, angle: number, offset: number): Vec => ({
+  x: base.x + across(angle).x * BH + along(angle).x * offset,
+  y: base.y + across(angle).y * BH + along(angle).y * offset,
+})
 export const baseOf = (scene: Scene, b: Block): Vec => {
+  const under = scene.blocks.find(o => o.id === b.on)
+  if (under) return topOf(baseOf(scene, under), frameAngle(scene, under), b.s)
   const surf = surfaceOf(scene, b.surf)
   return surf ? pointAt(surf, b.s) : { x: b.x, y: b.y }
 }
-export const centreAt = (scene: Scene, base: Vec, surfId: string | null): Vec => {
-  const surf = surfaceOf(scene, surfId)
-  const n = surf ? normal(surf) : { x: 0, y: 1 }
-  return { x: base.x + (n.x * BH) / 2, y: base.y + (n.y * BH) / 2 }
-}
+export const centreAt = (base: Vec, angle: number): Vec =>
+  ({ x: base.x + (across(angle).x * BH) / 2, y: base.y + (across(angle).y * BH) / 2 })
 
 /** where the two halves of a string leave the pulley wheel, for block centres a and b */
 export function rimPoints(p: Pulley, a: Vec, b: Vec): [Vec, Vec] {
@@ -95,38 +119,76 @@ const isTied = (scene: Scene, id: string) => scene.strings.some(l => l.a === id 
 
 /** the axis a block's given motion is measured on, and its initial velocity */
 export function startMotion(scene: Scene, b: Block) {
-  const surf = surfaceOf(scene, b.surf)
-  if (surf) return { axis: tangent(surf), speed: b.v0, vx: b.v0 * tangent(surf).x, vy: b.v0 * tangent(surf).y }
+  if (b.surf || b.on) {
+    const axis = along(frameAngle(scene, b))
+    return { axis, speed: b.v0, vx: b.v0 * axis.x, vy: b.v0 * axis.y }
+  }
   if (isTied(scene, b.id)) return { axis: { x: 0, y: 1 }, speed: b.vy0, vx: 0, vy: b.vy0 }
   return { axis: { x: 1, y: 0 }, speed: b.v0, vx: b.v0, vy: b.vy0 }
 }
 
-type State = { b: Block; x: number; y: number; vx: number; vy: number; surf: string | null; done: boolean; out: Sample[] }
+type State = {
+  b: Block; x: number; y: number; vx: number; vy: number
+  surf: string | null; on: string | null; offset: number; angle: number; done: boolean; out: Sample[]
+}
 
-/** one time step for every live block: returns the new velocities and records the forces */
-function solve(scene: Scene, live: State[], lengths: number[], time: number) {
+/**
+ * One time step for every live block: returns the new velocities and records the forces.
+ * With `kicks`, it instead resolves instantaneous impulses: no time passes, so steady forces do nothing.
+ */
+function solve(scene: Scene, live: State[], lengths: number[], time: number, kicks?: Map<State, Vec>) {
   const slipping = new Set<State>()
   for (;;) {
     const bodies = live.map(s => {
-      const surf = surfaceOf(scene, s.surf)
-      const applied = worldForces(scene, s.b).map(f => ({
-        key: f.id, kind: 'applied' as Kind, fx: f.mag * Math.cos(rad(f.angle)), fy: f.mag * Math.sin(rad(f.angle)),
-      }))
-      const forces: Acting[] = [{ key: 'g', kind: 'gravity', fx: 0, fy: -s.b.mass * G }, ...applied]
-      const vx = s.vx + (DT * forces.reduce((t, f) => t + f.fx, 0)) / s.b.mass
-      const vy = s.vy + (DT * forces.reduce((t, f) => t + f.fy, 0)) / s.b.mass
+      const touching = !!surfaceOf(scene, s.surf) || !!s.on
       // vertical for a hanging block, so a given acceleration acts along its string
-      const t = surf ? tangent(surf) : isTied(scene, s.b.id) ? { x: 0, y: 1 } : { x: 1, y: 0 }
-      const n = surf ? normal(surf) : { x: 0, y: 1 }
-      const vt = s.vx * t.x + s.vy * t.y
+      const t = touching ? along(s.angle) : isTied(scene, s.b.id) ? { x: 0, y: 1 } : { x: 1, y: 0 }
+      const n = touching ? across(s.angle) : { x: 0, y: 1 }
+      const forces: Acting[] = []
+      if (!kicks) {
+        forces.push({ key: 'g', kind: 'gravity', fx: 0, fy: -s.b.mass * G })
+        for (const f of worldForces(scene, s.b)) {
+          if (f.at === null) forces.push({ key: f.id, kind: 'applied', fx: f.mag * Math.cos(rad(f.angle)), fy: f.mag * Math.sin(rad(f.angle)) })
+        }
+        // spring forces are read half a step ahead, which keeps oscillations from growing
+        const ahead = (o: State) => centreAt({ x: o.x + (o.vx * DT) / 2, y: o.y + (o.vy * DT) / 2 }, o.angle)
+        for (const k of scene.springs) {
+          if (k.a !== s.b.id && k.b !== s.b.id) continue
+          const other = live.find(o => o.b.id === (k.a === s.b.id ? k.b : k.a))
+          if (k.b !== null && !other) continue
+          const from = ahead(s), to = other ? ahead(other) : k
+          const length = Math.hypot(to.x - from.x, to.y - from.y)
+          const pull = length > 1e-9 ? (k.k * (length - k.L0)) / length : 0
+          forces.push({ key: k.id, kind: 'spring', fx: pull * (to.x - from.x), fy: pull * (to.y - from.y) })
+        }
+      }
+      const kick = kicks?.get(s) ?? { x: 0, y: 0 }
+      const vx = s.vx + (DT * forces.reduce((sum, f) => sum + f.fx, 0) + kick.x) / s.b.mass
+      const vy = s.vy + (DT * forces.reduce((sum, f) => sum + f.fy, 0) + kick.y) / s.b.mass
+      const below = live.find(o => o.b.id === s.on)
+      const vt = (s.vx - (below?.vx ?? 0)) * t.x + (s.vy - (below?.vy ?? 0)) * t.y
       const atRest = Math.abs(vt) < REST
       const mu = scene.smooth ? 0 : atRest && !slipping.has(s) ? s.b.mus : s.b.muk
-      return { s, surf, t, n, vt, atRest, mu, forces, vx, vy, jn: 0, jf: 0, jd: 0, centre: centreAt(scene, s, s.surf) }
+      return { s, touching, t, n, vt, atRest, mu, forces, vx, vy, jn: 0, jf: 0, jd: 0, centre: centreAt(s, s.angle) }
     })
     type Body = (typeof bodies)[number]
     const push = (o: Body, d: Vec, j: number) => {
       o.vx += (j * d.x) / o.s.b.mass
       o.vy += (j * d.y) / o.s.b.mass
+    }
+    const underneath = new Map(bodies.map(o => [o, bodies.find(u => u.s.b.id === o.s.on)]))
+    /** velocity relative to the block below, if any */
+    const slide = (o: Body, d: Vec) => {
+      const u = underneath.get(o)
+      return (o.vx - (u?.vx ?? 0)) * d.x + (o.vy - (u?.vy ?? 0)) * d.y
+    }
+    /** the impulse that changes that relative velocity by one unit */
+    const effective = (o: Body) => 1 / (1 / o.s.b.mass + 1 / (underneath.get(o)?.s.b.mass ?? Infinity))
+    /** pushes a block and reacts on the one below it */
+    const mutual = (o: Body, d: Vec, j: number) => {
+      push(o, d, j)
+      const u = underneath.get(o)
+      if (u) push(u, d, -j)
     }
 
     const strings = scene.strings.flatMap((l, i) => {
@@ -139,10 +201,11 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number) {
     })
 
     const contacts = bodies.flatMap((a, i) => bodies.slice(i + 1).flatMap(other => {
-      if (!a.surf || a.s.surf !== other.s.surf) return []
-      const along = (o: Body) => dot({ x: o.s.x - a.surf!.x, y: o.s.y - a.surf!.y }, a.t)
-      const [low, high] = along(a) <= along(other) ? [a, other] : [other, a]
-      const gap = along(high) - along(low) - BW
+      const surf = surfaceOf(scene, a.s.surf)
+      if (!surf || a.s.surf !== other.s.surf) return []
+      const position = (o: Body) => dot({ x: o.s.x - surf.x, y: o.s.y - surf.y }, a.t)
+      const [low, high] = position(a) <= position(other) ? [a, other] : [other, a]
+      const gap = position(high) - position(low) - (a.s.b.w + other.s.b.w) / 2
       const closing = low.s.vx * a.t.x + low.s.vy * a.t.y - (high.s.vx * a.t.x + high.s.vy * a.t.y)
       if (gap - closing * DT > 1e-6) return []
       const target = closing > 0.2 ? scene.e * closing : Math.max(0, -gap) * 0.1 / DT
@@ -153,20 +216,20 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number) {
     for (let it = 0; it < ITERATIONS; it++) {
       const before = impulses()
       for (const o of bodies) {
-        if (o.surf) {
-          const jn = Math.max(0, o.jn - (o.vx * o.n.x + o.vy * o.n.y) * o.s.b.mass)
-          push(o, o.n, jn - o.jn)
+        if (o.touching) {
+          const jn = Math.max(0, o.jn - slide(o, o.n) * effective(o))
+          mutual(o, o.n, jn - o.jn)
           o.jn = jn
           let jf = 0
           if (o.s.b.accel === null) {
-            const want = o.jf - (o.vx * o.t.x + o.vy * o.t.y) * o.s.b.mass
+            const want = o.jf - slide(o, o.t) * effective(o)
             jf = Math.max(-o.mu * o.jn, Math.min(o.mu * o.jn, want))
           } else {
             // the motion is given, so friction is kinetic and opposes it
             const moving = o.vt || startMotion(scene, o.s.b).speed + o.s.b.accel * (time + DT)
             jf = -Math.sign(moving) * (scene.smooth ? 0 : o.s.b.muk) * o.jn
           }
-          push(o, o.t, jf - o.jf)
+          mutual(o, o.t, jf - o.jf)
           o.jf = jf
         }
         if (o.s.b.accel !== null) {
@@ -196,7 +259,7 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number) {
 
     // a block that broke free of static friction slides with kinetic friction: solve again
     const broke = bodies.filter(o =>
-      o.atRest && !slipping.has(o.s) && o.s.b.accel === null && o.mu > o.s.b.muk && Math.abs(o.vx * o.t.x + o.vy * o.t.y) > 1e-7)
+      o.atRest && !slipping.has(o.s) && o.s.b.accel === null && o.mu > o.s.b.muk && Math.abs(slide(o, o.t)) > 1e-7)
     if (broke.length) {
       broke.forEach(o => slipping.add(o.s))
       continue
@@ -209,6 +272,11 @@ function solve(scene: Scene, live: State[], lengths: number[], time: number) {
       add(o, 'N', 'normal', o.n, o.jn)
       add(o, 'f', 'friction', o.t, o.jf)
       add(o, 'drive', 'drive', o.t, o.jd)
+      const u = underneath.get(o)
+      if (u) {
+        add(u, `N:${o.s.b.id}`, 'normal', o.n, -o.jn)
+        add(u, `f:${o.s.b.id}`, 'friction', o.t, -o.jf)
+      }
     }
     for (const c of strings) {
       add(c.a, c.id, 'tension', c.ua, -c.j)
@@ -264,17 +332,20 @@ function advance(scene: Scene, o: State, vx: number, vy: number, lifted: boolean
       o.vy = speed * tangent(on).y
     }
     o.surf = on?.id ?? null
+    o.angle = on?.angle ?? 0
     return
   }
   o.surf = null
+  o.angle = 0
   for (const c of [...scene.surfaces, GROUND]) {
     const t = tangent(c), n = normal(c)
     const height = (x: number, y: number) => dot({ x: x - c.x, y: y - c.y }, n)
-    const along = dot({ x: o.x - c.x, y: o.y - c.y }, t)
-    if (height(px, py) >= -1e-9 && height(o.x, o.y) < -1e-9 && along >= 0 && along <= c.len) {
+    const at = dot({ x: o.x - c.x, y: o.y - c.y }, t)
+    if (height(px, py) >= -1e-9 && height(o.x, o.y) < -1e-9 && at >= 0 && at <= c.len) {
       const speed = dot({ x: o.vx, y: o.vy }, t)
       o.surf = c.id
-      ;({ x: o.x, y: o.y } = pointAt(c, along))
+      o.angle = c.angle
+      ;({ x: o.x, y: o.y } = pointAt(c, at))
       o.vx = speed * t.x
       o.vy = speed * t.y
       return
@@ -301,7 +372,7 @@ function shareVelocities(scene: Scene, states: State[]) {
     for (const l of scene.strings) {
       if (l.a !== a.b.id && l.b !== a.b.id) continue
       const b = states.find(s => s.b.id === (l.a === a.b.id ? l.b : l.a))!
-      const g = stringGeometry(scene, l, centreAt(scene, a, a.surf), centreAt(scene, b, b.surf))
+      const g = stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle))
       const [mine, theirs] = l.a === a.b.id ? [g.ua, g.ub] : [g.ub, g.ua]
       const { axis } = startMotion(scene, b.b)
       const along = dot(axis, theirs)
@@ -320,46 +391,128 @@ function shareVelocities(scene: Scene, states: State[]) {
   return conflict
 }
 
+/** how far a run is followed sideways: past everything that was built */
+function bounds(scene: Scene) {
+  const xs = [
+    ...scene.surfaces.flatMap(s => [s.x, pointAt(s, s.len).x]),
+    ...scene.blocks.map(b => baseOf(scene, b).x),
+    ...scene.pulleys.map(p => p.x),
+    ...scene.springs.filter(k => k.b === null).map(k => k.x),
+  ]
+  return { lo: Math.min(-4, ...xs.map(x => x - 4)), hi: Math.max(16, ...xs.map(x => x + 4)) }
+}
+
+type Bodies = ReturnType<typeof solve>
+
+/** moves everything on by one step, carrying stacked blocks with the ones below them */
+function move(scene: Scene, bodies: Bodies) {
+  const byId = new Map(bodies.map(o => [o.s.b.id, o]))
+  const lifted = (o: Bodies[number]) => {
+    const u = o.s.on ? byId.get(o.s.on) : undefined
+    return o.jn === 0 && (o.vx - (u?.vx ?? 0)) * o.n.x + (o.vy - (u?.vy ?? 0)) * o.n.y > 1e-6
+  }
+  const depth = (s: State): number => (s.on ? 1 + depth(byId.get(s.on)!.s) : 0)
+  // measured before anything moves
+  const riders = bodies.filter(o => o.s.on).map(o => {
+    const u = byId.get(o.s.on!)!
+    return { o, level: depth(o.s), free: lifted(o), rel: (o.vx - u.vx) * o.t.x + (o.vy - u.vy) * o.t.y }
+  })
+  for (const o of bodies) if (!o.s.on) advance(scene, o.s, o.vx, o.vy, lifted(o))
+  for (const { o, free, rel } of riders.sort((a, b) => a.level - b.level)) {
+    const s = o.s
+    const u = byId.get(s.on!)!.s
+    const offset = s.offset + ((o.vt + rel) / 2) * DT
+    // off once its centre passes the edge of the block below
+    if (free || Math.abs(offset) > u.b.w / 2) {
+      s.on = null
+      s.angle = 0
+      s.x += ((s.vx + o.vx) / 2) * DT
+      s.y += ((s.vy + o.vy) / 2) * DT
+      s.vx = o.vx
+      s.vy = o.vy
+      continue
+    }
+    const t = along(u.angle)
+    s.offset = offset
+    s.angle = u.angle
+    ;({ x: s.x, y: s.y } = topOf(u, u.angle, offset))
+    s.vx = u.vx + rel * t.x
+    s.vy = u.vy + rel * t.y
+  }
+}
+
 export function simulate(scene: Scene): Run {
   const states: State[] = scene.blocks.map(b => {
     const { vx, vy } = startMotion(scene, b)
-    return { b, ...baseOf(scene, b), vx, vy, surf: surfaceOf(scene, b.surf)?.id ?? null, done: false, out: [] }
+    return {
+      b, ...baseOf(scene, b), vx, vy, angle: frameAngle(scene, b),
+      surf: b.on ? null : surfaceOf(scene, b.surf)?.id ?? null, on: b.on, offset: b.s, done: false, out: [],
+    }
   })
   let conflict = shareVelocities(scene, states)
   const lengths = scene.strings.map(l => {
     const [a, b] = [l.a, l.b].map(id => states.find(s => s.b.id === id)!)
-    return stringGeometry(scene, l, centreAt(scene, a, a.surf), centreAt(scene, b, b.surf)).length
+    return stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle)).length
   })
+  const limit = bounds(scene)
+  const impacts: Impact[] = []
+  const latest = Math.max(0, ...scene.blocks.flatMap(b => b.forces.map(f => f.at ?? 0)))
   let last = 0
   for (let i = 0; i <= MAX_T / DT; i++) {
     const live = states.filter(s => !s.done)
     if (!live.length) break
+    // a block whose support has left the run is on its own
+    for (const s of live) if (s.on && !live.some(o => o.b.id === s.on)) s.on = null
+
+    const kicks = new Map<State, Vec>()
+    for (const s of live) {
+      for (const f of worldForces(scene, s.b)) {
+        if (f.at === null || Math.round(f.at / DT) !== i) continue
+        const j = kicks.get(s) ?? { x: 0, y: 0 }
+        kicks.set(s, { x: j.x + f.mag * Math.cos(rad(f.angle)), y: j.y + f.mag * Math.sin(rad(f.angle)) })
+      }
+    }
+    if (kicks.size) {
+      const impact: Impact = { t: i * DT, dv: {}, J: {} }
+      for (const o of solve(scene, live, lengths, i * DT, kicks)) {
+        impact.dv[o.s.b.id] = { x: o.vx - o.s.vx, y: o.vy - o.s.vy }
+        const j = kicks.get(o.s)
+        if (j) impact.J[o.s.b.id] = j
+        o.s.vx = o.vx
+        o.s.vy = o.vy
+      }
+      impacts.push(impact)
+    }
+
     const bodies = solve(scene, live, lengths, i * DT)
     for (const o of bodies) {
       const s = o.s
       const sum = (k: 'fx' | 'fy') => o.forces.reduce((t, f) => t + f[k], 0) / s.b.mass
+      const below = bodies.find(u => u.s.b.id === s.on)
+      const slip = (o.vx - (below?.vx ?? 0)) * o.t.x + (o.vy - (below?.vy ?? 0)) * o.t.y
       s.out.push({
         x: s.x, y: s.y, vx: s.vx, vy: s.vy, ax: sum('fx'), ay: sum('fy'),
-        surf: s.surf, sticking: o.atRest && Math.abs(o.vx * o.t.x + o.vy * o.t.y) < REST, forces: o.forces,
+        surf: s.surf, on: s.on, angle: s.angle, sticking: o.atRest && Math.abs(slip) < REST, forces: o.forces,
       })
       if (Math.hypot(s.vx, s.vy) > 1e-3 || Math.hypot(sum('fx'), sum('fy')) > 1e-3) last = i * DT
       // two given motions that the strings or contacts cannot both satisfy
-      if (i === 0 && s.b.accel !== null && Math.abs(o.vx * o.t.x + o.vy * o.t.y - (startMotion(scene, s.b).speed + s.b.accel * DT)) > 0.01) conflict = true
+      if (i === 0 && s.b.accel !== null && Math.abs(o.vx * o.t.x + o.vy * o.t.y - (startMotion(scene, s.b).speed + s.b.accel * DT)) > 1e-4) conflict = true
     }
-    for (const o of bodies) advance(scene, o.s, o.vx, o.vy, o.jn === 0 && o.vx * o.n.x + o.vy * o.n.y > 1e-6)
+    move(scene, bodies)
     for (const s of live) {
-      const c = centreAt(scene, s, s.surf)
+      const c = centreAt(s, s.angle)
       const atPulley = scene.strings.some(l => (l.a === s.b.id || l.b === s.b.id) &&
-        scene.pulleys.some(p => p.id === l.over && Math.hypot(c.x - p.x, c.y - p.y) < PULLEY_R + BW / 2))
+        scene.pulleys.some(p => p.id === l.over && Math.hypot(c.x - p.x, c.y - p.y) < PULLEY_R + s.b.w / 2))
       // the run ends for everything on the same strings
-      if ((atPulley && i > 0) || s.x < -4 || s.x > 16 || s.y < -0.5) {
+      if ((atPulley && i > 0) || s.x < limit.lo || s.x > limit.hi || s.y < -0.5) {
         const group = tied(scene, s.b.id)
         states.forEach(o => { if (group.has(o.b.id)) o.done = true })
       }
     }
   }
   const samples = Object.fromEntries(states.map(s => [s.b.id, s.out]))
-  return { samples, duration: Math.min(MAX_T, Math.max(2, last + 0.25)), conflict }
+  // impulses still to come keep the run going
+  return { samples, duration: Math.min(MAX_T, Math.max(2, last + 0.25, latest + 1)), conflict, impacts }
 }
 
 export const sampleIndex = (r: unknown[], t: number) => Math.min(r.length - 1, Math.round(t / DT))
@@ -367,9 +520,8 @@ export const sampleTime = (i: number) => i * DT
 
 /** the axis a block's main equation is written along */
 export function axisOf(scene: Scene, id: string, s: Sample): Vec {
-  const surf = surfaceOf(scene, s.surf)
-  if (surf) return tangent(surf)
-  return scene.strings.some(l => l.a === id || l.b === id) ? { x: 0, y: 1 } : { x: 1, y: 0 }
+  if (s.surf || s.on) return along(s.angle)
+  return isTied(scene, id) ? { x: 0, y: 1 } : { x: 1, y: 0 }
 }
 
 export const directionName = (axis: Vec, d: number) => {
@@ -410,11 +562,14 @@ export function senses(scene: Scene, run: Run): Record<string, number> {
       for (const l of scene.strings) {
         if (l.a !== id && l.b !== id) continue
         const [p, q] = [first(l.a), first(l.b)]
-        const g = stringGeometry(scene, l, centreAt(scene, p, p.surf), centreAt(scene, q, q.surf))
+        const g = stringGeometry(scene, l, centreAt(p, p.angle), centreAt(q, q.angle))
         const [mine, theirs] = l.a === id ? [g.ua, g.ub] : [g.ub, g.ua]
         visit(l.a === id ? l.b : l.a, t => -dot(e, mine) * dot(t, theirs))
       }
       for (const f of a.forces) if (f.kind === 'contact') visit(f.key, t => dot(e, t))
+      if (a.on) visit(a.on, t => dot(e, t))
+      for (const b of scene.blocks) if (b.on === id) visit(b.id, t => dot(e, t))
+      for (const k of scene.springs) if (k.b && (k.a === id || k.b === id)) visit(k.a === id ? k.b : k.a, t => dot(e, t))
     }
   }
   return out

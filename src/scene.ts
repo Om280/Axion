@@ -1,17 +1,17 @@
 // Scene construction: snapping, examples, and loading saved or imported files.
 import {
-  BH, BW, normal, pointAt, PULLEY_R, tangent,
-  type Block, type Pulley, type Scene, type Surface, type Vec,
+  baseOf, BH, BW, centreAt, frameAngle, normal, pointAt, PULLEY_R, rad, tangent,
+  type Block, type Pulley, type Scene, type Spring, type Surface, type Vec,
 } from './physics.ts'
 
 export const uid = () => Math.random().toString(36).slice(2, 9)
 const round = (v: number, step: number) => Math.round(v / step) * step
 
 export const newBlock = (o: Partial<Block> = {}): Block =>
-  ({ id: uid(), mass: 2, mus: 0.3, muk: 0.25, v0: 0, vy0: 0, accel: null, surf: null, s: 0, x: 0, y: 0, forces: [], ...o })
+  ({ id: uid(), mass: 2, mus: 0.3, muk: 0.25, v0: 0, vy0: 0, accel: null, surf: null, s: 0, x: 0, y: 0, forces: [], w: BW, on: null, ...o })
 
 export const emptyScene = (o: Partial<Scene> = {}): Scene =>
-  ({ v: 1, smooth: false, e: 0, surfaces: [], blocks: [], pulleys: [], strings: [], ...o })
+  ({ v: 1, smooth: false, e: 0, surfaces: [], blocks: [], pulleys: [], strings: [], springs: [], ...o })
 
 /** wheel position past one end of a surface that keeps the string parallel to it */
 export function pulleyAtEnd(surf: Surface, end: 0 | 1): Vec {
@@ -24,7 +24,7 @@ export function pulleyAtEnd(surf: Surface, end: 0 | 1): Vec {
 export const EXAMPLES: Record<string, () => Scene> = {
   'Incline': () => emptyScene({
     surfaces: [{ id: 's1', x: 1.25, y: 0, len: 8, angle: 30 }],
-    blocks: [newBlock({ id: 'b1', surf: 's1', s: 4.4, forces: [{ id: 'f1', mag: 4, angle: 0 }] })],
+    blocks: [newBlock({ id: 'b1', surf: 's1', s: 4.4, forces: [{ id: 'f1', mag: 4, angle: 0, at: null }] })],
   }),
   'Atwood machine': () => emptyScene({
     pulleys: [{ id: 'p', x: 5.5, y: 5 }],
@@ -44,14 +44,49 @@ export const EXAMPLES: Record<string, () => Scene> = {
   'Two blocks pushed': () => emptyScene({
     surfaces: [{ id: 's1', x: 1, y: 1, len: 10, angle: 0 }],
     blocks: [
-      newBlock({ id: 'b1', mass: 3, surf: 's1', s: 2, forces: [{ id: 'f1', mag: 25, angle: 0 }] }),
+      newBlock({ id: 'b1', mass: 3, surf: 's1', s: 2, forces: [{ id: 'f1', mag: 25, angle: 0, at: null }] }),
       newBlock({ id: 'b2', mass: 2, surf: 's1', s: 2 + BW }),
     ],
   }),
+  'Stacked blocks': () => emptyScene({
+    surfaces: [{ id: 's1', x: 1, y: 1, len: 10, angle: 0 }],
+    blocks: [
+      newBlock({ id: 'b1', mass: 1, mus: 0.4, muk: 0.3, on: 'b2' }),
+      newBlock({ id: 'b2', mass: 3, mus: 0, muk: 0, w: 2.4, surf: 's1', s: 2.5, forces: [{ id: 'f1', mag: 24, angle: 0, at: null }] }),
+    ],
+  }),
+  'Spring and block': () => emptyScene({
+    smooth: true,
+    surfaces: [{ id: 's1', x: 1, y: 1, len: 9, angle: 0 }],
+    blocks: [newBlock({ id: 'b1', surf: 's1', s: 5 })],
+    springs: [{ id: 'k1', a: 'b1', b: null, x: 1, y: 1 + BH / 2, k: 20, L0: 4 }],
+  }),
+  'Impulse on a block': () => emptyScene({
+    surfaces: [{ id: 's1', x: 1, y: 1, len: 10, angle: 0 }],
+    blocks: [newBlock({ id: 'b1', surf: 's1', s: 2, forces: [{ id: 'f1', mag: 10, angle: 0, at: 0.5 }] })],
+  }),
 }
 
-/** puts a block's base at p, snapping onto a surface or under a pulley, clear of other blocks */
+/** is `other` resting on `id`, directly or through others? */
+const restsOn = (scene: Scene, other: Block, id: string): boolean => {
+  const under = scene.blocks.find(o => o.id === other.on)
+  return !!under && (under.id === id || restsOn(scene, under, id))
+}
+
+/** puts a block's base at p, snapping onto a block, a surface or under a pulley */
 export function placeBlock(scene: Scene, b: Block, p: Vec): Block {
+  for (const under of scene.blocks) {
+    if (under.id === b.id || restsOn(scene, under, b.id)) continue
+    const base = baseOf(scene, under)
+    const angle = frameAngle(scene, under)
+    const dx = p.x - base.x, dy = p.y - base.y
+    const offset = dx * Math.cos(rad(angle)) + dy * Math.sin(rad(angle))
+    const height = dy * Math.cos(rad(angle)) - dx * Math.sin(rad(angle))
+    if (height > BH / 2 && height < BH * 1.7 && Math.abs(offset) <= under.w / 2) {
+      const placed = { ...b, on: under.id, surf: null, s: round(offset, 0.1) }
+      return { ...placed, ...baseOf(scene, placed) }
+    }
+  }
   let best: { d: number; surf: Surface; s: number } | undefined
   for (const surf of scene.surfaces) {
     const t = tangent(surf)
@@ -65,10 +100,10 @@ export function placeBlock(scene: Scene, b: Block, p: Vec): Block {
     const others = scene.blocks.filter(o => o.id !== b.id && o.surf === surf.id)
     let s = best.s
     for (let i = 0; i < others.length; i++) {
-      const hit = others.find(o => Math.abs(o.s - s) < BW - 1e-6)
-      if (hit) s = hit.s + (s >= hit.s ? BW : -BW)
+      const hit = others.find(o => Math.abs(o.s - s) < (o.w + b.w) / 2 - 1e-6)
+      if (hit) s = hit.s + ((s >= hit.s ? 1 : -1) * (hit.w + b.w)) / 2
     }
-    return { ...b, surf: surf.id, s, ...pointAt(surf, s) }
+    return { ...b, on: null, surf: surf.id, s, ...pointAt(surf, s) }
   }
   let x = round(p.x, 0.25)
   for (const w of scene.pulleys) {
@@ -76,7 +111,7 @@ export function placeBlock(scene: Scene, b: Block, p: Vec): Block {
       if (p.y < w.y && Math.abs(p.x - (w.x + side)) < 0.35) x = w.x + side
     }
   }
-  return { ...b, surf: null, x, y: Math.max(0, round(p.y, 0.25)) }
+  return { ...b, on: null, surf: null, s: 0, x, y: Math.max(0, round(p.y, 0.25)) }
 }
 
 export function placePulley(scene: Scene, id: string, p: Vec): Pulley {
@@ -87,6 +122,21 @@ export function placePulley(scene: Scene, id: string, p: Vec): Pulley {
     }
   }
   return { id, x: round(p.x, 0.25), y: round(p.y, 0.25) }
+}
+
+/** a spring from a block to a fixed point, squared up with the block when nearly level or plumb */
+export function anchorSpring(scene: Scene, a: Block, p: Vec): Spring {
+  const angle = frameAngle(scene, a)
+  const c = centreAt(baseOf(scene, a), angle)
+  const t = { x: Math.cos(rad(angle)), y: Math.sin(rad(angle)) }
+  const dx = p.x - c.x, dy = p.y - c.y
+  let end = p
+  if (Math.abs(dy * t.x - dx * t.y) < 0.4) {
+    const d = dx * t.x + dy * t.y
+    end = { x: c.x + d * t.x, y: c.y + d * t.y }
+  } else if (Math.abs(dx) < 0.4) end = { x: c.x, y: p.y }
+  const L0 = Math.min(20, Math.max(0.05, Math.hypot(end.x - c.x, end.y - c.y)))
+  return { id: uid(), a: a.id, b: null, x: end.x, y: end.y, k: 20, L0 }
 }
 
 /** snaps a surface to the grid, then to the ends of other surfaces */
@@ -134,15 +184,34 @@ export function parseScene(text: string): Scene {
     vy0: num(b.vy0, -30, 30, 'velocity'),
     accel: b.accel === null ? null : num(b.accel, -30, 30, 'acceleration'),
     surf: b.surf === null ? null : ref(b.surf, surfaces, 'surface'),
-    s: num(b.s, 0, 20, 'position'),
+    s: num(b.s, -20, 20, 'position'),
+    w: num(b.w ?? BW, 0.4, 5, 'width'),
+    on: b.on == null ? null : String(b.on),
     x: num(b.x, -50, 50, 'x'),
     y: num(b.y, -50, 50, 'y'),
-    forces: list(b.forces, 'forces').map(f => ({ id: id(f.id), mag: num(f.mag, 0, 1000, 'force'), angle: num(f.angle, -180, 180, 'force angle') })),
+    forces: list(b.forces, 'forces').map(f => ({
+      id: id(f.id), mag: num(f.mag, 0, 1000, 'force'), angle: num(f.angle, -180, 180, 'force angle'),
+      at: f.at == null ? null : num(f.at, 0, 9, 'impulse time'),
+    })),
   }))
   const strings = list(raw.strings, 'strings').map(l => {
     const a = ref(l.a, blocks, 'block'), b = ref(l.b, blocks, 'block')
     if (a === b) bad('a string needs two different blocks')
     return { id: id(l.id), a, b, over: l.over === null ? null : ref(l.over, pulleys, 'pulley') }
   })
-  return { v: 1, smooth: raw.smooth === true, e: num(raw.e, 0, 1, 'restitution'), surfaces, blocks, pulleys, strings }
+  for (const b of blocks) {
+    const seen = new Set([b.id])
+    for (let under = b.on; under !== null;) {
+      const next = blocks.find(o => o.id === under) ?? bad('missing block underneath')
+      if (seen.has(next.id)) bad('blocks cannot rest on each other in a loop')
+      seen.add(next.id)
+      under = next.on
+    }
+  }
+  const springs = list(raw.springs ?? [], 'springs').map(k => {
+    const a = ref(k.a, blocks, 'block'), b = k.b === null ? null : ref(k.b, blocks, 'block')
+    if (a === b) bad('a spring needs two different ends')
+    return { id: id(k.id), a, b, x: num(k.x, -50, 50, 'x'), y: num(k.y, -50, 50, 'y'), k: num(k.k, 0.1, 2000, 'stiffness'), L0: num(k.L0, 0.05, 20, 'natural length') }
+  })
+  return { v: 1, smooth: raw.smooth === true, e: num(raw.e, 0, 1, 'restitution'), surfaces, blocks, pulleys, strings, springs }
 }

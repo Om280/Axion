@@ -1,0 +1,108 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { G, simulate, type Block, type Sample, type Scene } from './physics.ts'
+import { emptyScene, EXAMPLES, newBlock, parseScene } from './scene.ts'
+
+const near = (a: number, b: number, tol = 0.01) => assert.ok(Math.abs(a - b) < tol, `${a} != ${b}`)
+const floor = { id: 'i', x: 0, y: 1, len: 30, angle: 0 }
+const incline = { id: 'i', x: 0, y: 0.5, len: 8, angle: 30 }
+const block = (o: Partial<Block> = {}) => newBlock({ id: 'b', mus: 0, muk: 0, surf: 'i', s: 4, ...o })
+const world = (o: Partial<Scene>) => emptyScene({ surfaces: [floor], blocks: [block()], ...o })
+const hit = (m: number, at = 0.5, angle = 0) => [{ id: 'J', mag: m, angle, at }]
+const biggest = (s: Sample) => Math.max(...s.forces.map(f => Math.hypot(f.fx, f.fy)))
+const slope = (s: Sample) => s.ax * Math.cos(Math.PI / 6) + s.ay * Math.sin(Math.PI / 6)
+
+test('impulse on a rough floor: v = J/m, then it slides v²/2μg and stops', () => {
+  const run = simulate(world({ blocks: [block({ mus: 0.3, muk: 0.25, forces: hit(8) })] }))
+  const r = run.samples.b
+  near(r[100].vx, 0)
+  near(r[121].vx, 4, 0.05)
+  near(r.at(-1)!.x - 4, 16 / (2 * 0.25 * G), 0.05)
+  near(run.impacts[0].dv.b.x, 4)
+  assert.ok(r.every(s => biggest(s) < 100), 'no spike in the recorded forces')
+})
+
+test('impulse through a string: shared when it pulls taut, not when it goes slack', () => {
+  const after = (angle: number) => {
+    const scene = { ...EXAMPLES['Table and hanging block'](), smooth: true }
+    scene.blocks[0] = { ...scene.blocks[0], forces: hit(10, 0, angle) }
+    return simulate(scene).impacts[0].dv
+  }
+  near(after(180).b1.x, -2)
+  near(after(180).b2.y, 2)
+  near(after(0).b1.x, 10 / 3)
+  near(after(0).b2.y, 0)
+})
+
+test('spring: period 2π√(m/k), amplitude held for 10 s', () => {
+  const scene = world({ smooth: true, blocks: [block({ s: 6 })], springs: [{ id: 'k', a: 'b', b: null, x: 3, y: 1.3, k: 200, L0: 2 }] })
+  const r = simulate(scene).samples.b
+  const peaks = r.flatMap((s, i) => (i > 0 && i < r.length - 1 && s.x > r[i - 1].x && s.x >= r[i + 1].x ? [i / 240] : []))
+  near((peaks.at(-1)! - peaks[0]) / (peaks.length - 1), 2 * Math.PI * Math.sqrt(2 / 200), 0.005)
+  near(Math.max(...r.slice(-240).map(s => s.x)) - 5, 1, 0.01)
+})
+
+test('two blocks on a spring conserve momentum', () => {
+  const scene = world({
+    smooth: true,
+    blocks: [block({ s: 5, mass: 1, v0: 2 }), block({ id: 'c', s: 8, mass: 3 })],
+    springs: [{ id: 'k', a: 'b', b: 'c', x: 0, y: 0, k: 50, L0: 3 }],
+  })
+  const r = simulate(scene).samples
+  for (const i of [100, 300, 450]) near(r.b[i].vx + 3 * r.c[i].vx, 2, 0.001)
+})
+
+test('hanging spring oscillates about mg/k', () => {
+  const scene = world({ surfaces: [], blocks: [block({ surf: null, x: 5, y: 3 })], springs: [{ id: 'k', a: 'b', b: null, x: 5, y: 5.3, k: 100, L0: 2 }] })
+  const ys = simulate(scene).samples.b.map(s => s.y)
+  near((Math.max(...ys) + Math.min(...ys)) / 2, 3 - (2 * G) / 100, 0.01)
+})
+
+const stack = (F: number) => {
+  const scene = EXAMPLES['Stacked blocks']()
+  scene.blocks[1] = { ...scene.blocks[1], forces: [{ id: 'f1', mag: F, angle: 0, at: null }] }
+  return scene
+}
+
+test('stacked blocks move together below μs g (m + M)', () => {
+  const r = simulate(stack(12)).samples
+  near(r.b1[100].ax, 3)
+  near(r.b2[100].ax, 3)
+  near(r.b1[0].forces.find(f => f.key === 'f')!.fx, 3)
+  near(r.b2[0].forces.find(f => f.key === 'N')!.fy, 4 * G)
+})
+
+test('stacked blocks slip above it, and the top one falls off the back', () => {
+  const r = simulate(stack(24)).samples
+  near(r.b1[10].ax, 0.3 * G)
+  near(r.b2[10].ax, (24 - 0.3 * G) / 3)
+  assert.ok(r.b1.some(s => s.on === null && s.surf === 's1'), 'lands on the surface')
+})
+
+test('stacked on a smooth incline: both slide together with no friction between them', () => {
+  const scene = world({
+    surfaces: [incline],
+    blocks: [block({ surf: null, on: 'c', s: 0, mus: 0.5, muk: 0.4 }), block({ id: 'c', s: 4, w: 2 })],
+  })
+  const r = simulate(scene).samples
+  near(slope(r.b[100]), -G / 2)
+  near(slope(r.c[100]), -G / 2)
+  assert.ok(r.b[100].forces.every(f => f.kind !== 'friction'))
+})
+
+test('files saved before springs, impulses and stacking still load', () => {
+  const old = {
+    v: 1, smooth: false, e: 0, pulleys: [], strings: [],
+    surfaces: [{ id: 's1', x: 1, y: 0, len: 8, angle: 30 }],
+    blocks: [{ id: 'b1', mass: 2, mus: 0.3, muk: 0.25, v0: 0, vy0: 0, accel: null, surf: 's1', s: 4, x: 0, y: 0, forces: [{ id: 'f1', mag: 4, angle: 0 }] }],
+  }
+  const scene = parseScene(JSON.stringify(old))
+  assert.deepEqual(scene.springs, [])
+  assert.deepEqual([scene.blocks[0].w, scene.blocks[0].on, scene.blocks[0].forces[0].at], [0.8, null, null])
+})
+
+test('blocks resting on each other in a loop are rejected', () => {
+  const scene = EXAMPLES['Stacked blocks']()
+  scene.blocks[1] = { ...scene.blocks[1], on: 'b1', surf: null }
+  assert.throws(() => parseScene(JSON.stringify(scene)))
+})

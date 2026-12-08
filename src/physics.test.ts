@@ -10,7 +10,9 @@ const near = (a: number, b: number, tol = 0.01) => assert.ok(Math.abs(a - b) < t
 const start = (scene: Scene, id = 'b') => simulate(scene).samples[id][0]
 const up = (s: Sample) => s.ax * Math.cos(rad(30)) + s.ay * Math.sin(rad(30))
 const mag = (s: Sample, kind: Kind) => s.forces.filter(f => f.kind === kind).reduce((t, f) => t + Math.hypot(f.fx, f.fy), 0)
-const push = (m: number, angle = 0) => [{ id: 'F', mag: m, angle }]
+const push = (m: number, angle = 0) => [{ id: 'F', mag: m, angle, at: null }]
+const hit = (m: number, at = 0.5, angle = 0) => [{ id: 'J', mag: m, angle, at }]
+const floor = { id: 'i', x: 0, y: 1, len: 30, angle: 0 }
 
 test('frictionless incline: a = g sin θ', () => near(up(start(on(block()))), -G / 2))
 
