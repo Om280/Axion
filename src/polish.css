@@ -1,0 +1,110 @@
+/* The finishing layer: spacing, type, controls and motion. Loaded after style.css so it wins ties. */
+:root {
+  --hair: #2A2D33; --raise: #24272C; --blue-dim: #6F8FBF;
+  --t: 160ms; --ease-out: cubic-bezier(.2, .7, .2, 1);
+}
+::selection { background: #A9C7F540; }
+html { scrollbar-color: #3A3E46 transparent; scrollbar-width: thin; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #34383F; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: #454A53; background-clip: padding-box; border: 2px solid transparent; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* buttons */
+button { border-color: #343840; border-radius: 2px; transition: background var(--t) var(--ease-out), border-color var(--t) var(--ease-out), color var(--t), transform 90ms; }
+button:hover:not(:disabled) { background: var(--raise); border-color: #444952; }
+button:active:not(:disabled) { transform: translateY(1px); }
+button[aria-pressed="true"] { background: #232A35; border-color: var(--blue-dim); color: #D4E2FA; }
+button.play { box-shadow: none; letter-spacing: .01em; }
+button.play:hover:not(:disabled) { background: #BFD5F8; border-color: #BFD5F8; }
+:focus-visible { outline: 1.5px solid var(--blue); outline-offset: 2px; }
+
+/* the custom dropdown */
+.select { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; height: 30px; padding: 0 10px; font-size: 13px;
+  background: var(--bg); border: 1px solid #343840; text-align: left; white-space: nowrap; }
+.select span { overflow: hidden; text-overflow: ellipsis; }
+.select svg { flex: none; color: var(--mute); transition: transform var(--t) var(--ease-out), color var(--t); }
+.select:hover:not(:disabled) svg { color: var(--ink); }
+.select[aria-expanded="true"] { border-color: var(--blue-dim); }
+.select[aria-expanded="true"] svg { transform: rotate(180deg); color: var(--blue); }
+label.pick .select, .props .select { width: 100%; }
+.menu { position: fixed; z-index: 1000; margin: 0; padding: 4px; list-style: none; max-height: 320px; overflow: auto; background: #1E2024; border: 1px solid #3A3E46;
+  box-shadow: 0 14px 36px #000b; animation: menu-in 130ms var(--ease-out); transform-origin: top left; }
+.menu.up { transform-origin: bottom left; }
+.menu li { position: relative; padding: 7px 12px 7px 14px; font-size: 13px; color: var(--ink); cursor: pointer; white-space: nowrap; }
+.menu li.active { background: #2A2E35; }
+.menu li.chosen { color: var(--blue); }
+.menu li.chosen::before { content: ''; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; background: var(--blue); }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+.menu.up { animation-name: menu-in-up; }
+@keyframes menu-in-up { from { opacity: 0; transform: translateY(4px) scale(.98); } }
+
+/* header and rails */
+header { background: #191B1F; border-bottom-color: var(--hair); }
+nav { background: #191B1F; border-right-color: var(--hair); }
+nav button { position: relative; color: var(--mute); transition: color var(--t), background var(--t); }
+nav button::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 2px; background: var(--blue); transform: scaleY(0); transition: transform var(--t) var(--ease-out); }
+nav button:hover:not(:disabled) { background: #1F2227; color: var(--ink); }
+nav button:hover::before { transform: scaleY(1); }
+nav button svg, nav button path, nav button line { transition: stroke var(--t); }
+.transport { background: #191B1F; border-top-color: var(--hair); }
+.graphs { background: #191B1F; border-top-color: var(--hair); }
+.controls { background: #191B1F; border-right-color: var(--hair); }
+
+/* inputs */
+label input:not([type]), label input[type="number"], label input[type="text"] { border-color: #343840; border-radius: 2px; transition: border-color var(--t), background var(--t); }
+label input:hover:not(:disabled) { border-color: #4A4F59; }
+label input:focus { outline: none; border-color: var(--blue); background: #15171A; }
+input[type="checkbox"] { accent-color: var(--blue); width: 14px; height: 14px; }
+input[type="range"]::-webkit-slider-thumb { transition: transform 120ms var(--ease-out), background var(--t); }
+input[type="range"]:hover::-webkit-slider-thumb { transform: scaleY(1.12); background: #C2D7F8; }
+input[type="range"]:active::-webkit-slider-thumb { background: #fff; }
+
+/* labels and headings */
+.controls label.slide > span, .controls label.pick { color: #B3B0A8; font-size: 12.5px; }
+.controls label.slide { margin-bottom: 12px; }
+.controls label.pick { margin-bottom: 14px; gap: 6px; }
+h2, .equations h2, .props h2 { font-size: 10.5px; letter-spacing: .16em; }
+.equations h3 { font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; color: #8E8B84; }
+.equations math { font-size: 22px; }
+.num { font-size: 11.5px; color: #8E8B84; }
+.asks button { font-size: 12.5px; border-color: var(--hair); background: transparent; }
+.asks button:hover:not(:disabled) { border-color: #444952; }
+.asks button[aria-pressed="true"] { background: #232A35; }
+.scope { color: #8E8B84; }
+
+/* panels */
+.props { border-radius: 0; border-color: #343840; border-top: 2px solid var(--blue); background: #1B1D21; box-shadow: 0 18px 44px #000b; animation: sheet-in 200ms var(--ease-out); }
+@keyframes sheet-in { from { opacity: 0; transform: translateX(8px); } }
+.equations { background: #1B1D21; border-left-color: var(--hair); }
+.equations section { border-bottom-color: var(--hair); }
+.notice { border-radius: 0; border-color: #343840; }
+
+/* the stage: a drafting sheet with registration marks */
+.stage::before, .stage::after { content: ''; position: absolute; width: 14px; height: 14px; z-index: 2; pointer-events: none; border: 0 solid #4A4F59; }
+.stage::before { left: 10px; top: 10px; border-width: 1px 0 0 1px; }
+.stage::after { right: 10px; bottom: 10px; border-width: 0 1px 1px 0; }
+
+/* motion: panels arrive in sequence instead of all at once */
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.equations section, .controls > * { animation: rise 260ms var(--ease-out) both; }
+.equations section:nth-of-type(2), .controls > *:nth-child(2) { animation-delay: 30ms; }
+.equations section:nth-of-type(3), .controls > *:nth-child(3) { animation-delay: 60ms; }
+.equations section:nth-of-type(4), .controls > *:nth-child(4) { animation-delay: 90ms; }
+.equations section:nth-of-type(5), .controls > *:nth-child(5) { animation-delay: 120ms; }
+.equations section:nth-of-type(n+6), .controls > *:nth-child(n+6) { animation-delay: 150ms; }
+.stage .canvas { animation: fade 320ms var(--ease-out) both; }
+@keyframes fade { from { opacity: 0; } }
+.selbox { transition: opacity var(--t); }
+
+@media (prefers-reduced-motion: reduce) { .menu, .props, .equations section, .controls > *, .stage .canvas { animation: none !important; } }
+@media (max-width: 900px) {
+  .props { animation-name: sheet-up; }
+  @keyframes sheet-up { from { opacity: 0; transform: translateY(12px); } }
+  .stage::before, .stage::after { display: none; }
+}
+
+/* long equations scroll instead of being cut; inspector menus fit their text */
+.equations section { overflow-x: auto; overflow-y: hidden; }
+.props .select { min-width: 112px; width: auto; max-width: 100%; }
+.props label .select { margin-left: auto; }

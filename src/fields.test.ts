@@ -268,3 +268,13 @@ test('old saved files (µC, mg, seconds) load as the same motion in real units; 
   assert.throws(() => parseWorld(file({ particles: [{ id: 'p', x: 1, y: 1, vx: 0, vy: 0, q: 1, m: 0 }] })))
   assert.throws(() => parseWorld('nonsense'))
 })
+
+test('a v1 file with interacting grains keeps its pair strength relative to the applied fields', () => {
+  const grain = (id: string, x: number) => ({ id, x, y: 2.5, vx: 0, vy: 0, q: 1, m: 1 })
+  const pair = parseWorld(JSON.stringify({ v: 1, interact: true, charges: [], regions: [], particles: [grain('a', -2), grain('b', 10)] }))
+  const field = parseWorld(JSON.stringify({ v: 1, charges: [], regions: [{ id: 'e', kind: 'E', x: -2, y: 0, w: 10, h: 5, value: 100, angle: 0 }], particles: [grain('a', -2)] }))
+  const first = (w: World) => Math.abs(runAll(w)[0][1].x - runAll(w)[0][0].x) // displacement after one frame ~ a t²/2
+  // old model in µC, mg, V/m, m: a = K q² / (m r²) (r = 12) against a = q E / m
+  const old = ((K * 1e-12) / 1e-6 / 144) / 100
+  near(first(pair) / first(field) / old, 1, 0.01)
+})

@@ -8,6 +8,7 @@ import LabPage from './Lab.tsx'
 import { QUESTIONS } from './pyq.ts'
 import { route } from './modules.ts'
 import './style.css'
+import './polish.css'
 
 const listen = (f: () => void) => {
   addEventListener('hashchange', f)

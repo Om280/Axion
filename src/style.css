@@ -282,3 +282,11 @@ header b::before { content: none; }
 
 /* mechanics rotation */
 .canvas text.name { pointer-events: none; }
+
+/* builder gaps */
+.hold { display: contents; }
+.props > .hold > button { margin: 8px 6px 0 0; }
+
+/* walls and constraints */
+.canvas .anchor { fill: #1A1C1F; stroke: #EDEAE3; stroke-width: 1.5; pointer-events: none; }
+.canvas .wall path { pointer-events: none; }

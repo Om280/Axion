@@ -1,7 +1,7 @@
 import type { PointerEvent, Ref } from 'react'
 import {
-  baseOf, BH, centreAt, falls, frameAngle, G, PULLEY_R, pointAt, rad, stringGeometry, worldForces,
-  type Block, type Impact, type Pulley, type Rigid, type Sample, type Scene, type Surface, type Vec,
+  baseOf, BH, centreAt, falls, fixedEnd, frameAngle, G, isWedge, PULLEY_R, pointAt, rad, stringGeometry, wallNormal, wallPoint, wedgeHeight, worldForces,
+  type Block, type Impact, type Pulley, type Rigid, type Sample, type Scene, type Surface, type Vec, type Wall,
 } from './physics.ts'
 import { isRound, offsetPoint, pivotOf, refAngle, startPose, type RSample } from './rigid.ts'
 import { appliedColor, blockColor, blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
@@ -54,6 +54,27 @@ function SurfaceShape({ s, selected, onDown }: { s: Surface; selected: boolean; 
   )
 }
 
+/** a fixed wall or ceiling: a line with a thin hatch on its solid side, as in an engineering drawing */
+function WallShape({ w, selected, onDown }: { w: Wall; selected: boolean; onDown?: (e: PointerEvent) => void }) {
+  const n = wallNormal(w), t = { x: Math.cos(rad(w.angle)), y: Math.sin(rad(w.angle)) }
+  const a = screen(w), b = screen(wallPoint(w, w.len))
+  const ticks = Array.from({ length: Math.floor(w.len / 0.2) + 1 }, (_, i) => {
+    const p = wallPoint(w, i * 0.2)
+    const from = screen(p), to = screen({ x: p.x - n.x * 0.22 - t.x * 0.22, y: p.y - n.y * 0.22 - t.y * 0.22 })
+    return `M${from.x} ${from.y}L${to.x} ${to.y}`
+  }).join('')
+  return (
+    <g className="grab wall" data-sel={selected || undefined} onPointerDown={onDown}>
+      <path d={ticks} fill="none" stroke="#8A877F" strokeWidth={1} />
+      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={selected ? '#A9C7F5' : '#EDEAE3'} strokeWidth={selected ? 3 : 2} />
+      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth={18} />
+    </g>
+  )
+}
+
+/** the mark where a spring or string is fixed */
+const Anchor = ({ at }: { at: Vec }) => <rect className="anchor" x={at.x - 4} y={at.y - 4} width={8} height={8} />
+
 function Wheel({ p, selected, onDown }: { p: Pulley; selected: boolean; onDown?: (e: PointerEvent) => void }) {
   const c = screen(p)
   return (
@@ -64,7 +85,7 @@ function Wheel({ p, selected, onDown }: { p: Pulley; selected: boolean; onDown?:
   )
 }
 
-export type Ghost = { block?: Block; surface?: Surface; pulley?: Pulley; body?: Rigid }
+export type Ghost = { block?: Block; surface?: Surface; pulley?: Pulley; body?: Rigid; wall?: Wall }
 type Props = {
   scene: Scene
   poses: Record<string, Sample>
@@ -79,6 +100,7 @@ type Props = {
   bposes: Record<string, RSample>
   onBodyDown: (e: PointerEvent, b: Rigid) => void
   onSurfaceDown: (e: PointerEvent, s: Surface) => void
+  onWallDown: (e: PointerEvent, w: Wall) => void
   onPulleyDown: (e: PointerEvent, p: Pulley) => void
   onStringDown: (e: PointerEvent, id: string) => void
   onForceDown: (e: PointerEvent, blockId: string, forceId: string, centre: Vec) => void
@@ -153,8 +175,16 @@ function coil(a: Vec, b: Vec) {
 export default function Canvas(props: Props) {
   const { scene, poses, selected, group, ghost, svgRef, hl } = props
   const centre = (id: string) => centreAt(poses[id], poses[id].angle)
-  const rect = (c: Vec, angle: number, width: number, cls: string) => {
+  const rect = (c: Vec, angle: number, width: number, cls: string, b?: Block) => {
     const p = screen(c)
+    if (b && isWedge(b)) {
+      // a triangle on its base: the base point is half a block height below c
+      const base = { x: c.x + Math.sin(rad(angle)) * (BH / 2), y: c.y - Math.cos(rad(angle)) * (BH / 2) }
+      const h = wedgeHeight(b), apex = b.wedge! > 0 ? width / 2 : -width / 2
+      const pt = (lx: number, ly: number) => screen({ x: base.x + Math.cos(rad(angle)) * lx - Math.sin(rad(angle)) * ly, y: base.y + Math.sin(rad(angle)) * lx + Math.cos(rad(angle)) * ly })
+      const [p1, p2, p3] = [pt(-width / 2, 0), pt(width / 2, 0), pt(apex, h)]
+      return <path className={cls} d={`M${p1.x} ${p1.y}L${p2.x} ${p2.y}L${p3.x} ${p3.y}Z`} />
+    }
     return <rect className={cls} x={p.x - (width / 2) * PPM} y={p.y - (BH / 2) * PPM} width={width * PPM} height={BH * PPM} transform={`rotate(${-angle} ${p.x} ${p.y})`} />
   }
 
@@ -220,9 +250,10 @@ export default function Canvas(props: Props) {
       <line x1={-8000} x2={8000} y1={OY} y2={OY} stroke="#5F5D58" />
       <text className="axis" x={W - 8} y={OY + 18} textAnchor="end">ground · 1 square = 0.5 m</text>
       {scene.surfaces.map(s => <SurfaceShape key={s.id} s={s} selected={selected === s.id} onDown={e => props.onSurfaceDown(e, s)} />)}
+      {(scene.walls ?? []).map(w => <WallShape key={w.id} w={w} selected={selected === w.id} onDown={e => props.onWallDown(e, w)} />)}
       {scene.pulleys.map(p => <Wheel key={p.id} p={p} selected={selected === p.id} onDown={e => props.onPulleyDown(e, p)} />)}
       {scene.strings.map(l => {
-        const a = centre(l.a), b = centre(l.b)
+        const a = centre(l.a), b = l.b ? centre(l.b) : fixedEnd(l)
         const over = scene.pulleys.find(p => p.id === l.over)
         const g = stringGeometry(scene, l, a, b)
         const [A, B, pa, pb] = [a, b, g.pa, g.pb].map(screen)
@@ -247,6 +278,7 @@ export default function Canvas(props: Props) {
           <g key={l.id} className="grab" data-sel={selected === l.id || undefined} onPointerDown={e => props.onStringDown(e, l.id)}>
             <path d={d} fill="none" stroke={selected === l.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === l.id ? 3 : 1.5} />
             <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
+            {!l.b && <Anchor at={screen(fixedEnd(l))} />}
             {wheel && <><circle cx={wheel.x} cy={wheel.y} r={0.2 * PPM} className="block" /><circle cx={wheel.x} cy={wheel.y} r={2} fill="#CFCABF" /></>}
           </g>
         )
@@ -257,7 +289,7 @@ export default function Canvas(props: Props) {
           <g key={k.id} className="grab" data-sel={selected === k.id || undefined} onPointerDown={e => props.onSpringDown(e, k.id)}>
             <path d={d} fill="none" stroke={selected === k.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === k.id ? 3 : 1.5} />
             <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
-            {!k.b && <circle cx={screen(k).x} cy={screen(k).y} r={5} fill="#EDEAE3" />}
+            {!k.b && <Anchor at={screen(k)} />}
           </g>
         )
       })}
@@ -265,8 +297,8 @@ export default function Canvas(props: Props) {
         const c = screen(centre(b.id))
         return (
           <g key={b.id} className={blockColor(scene, b.id) ? 'grab tinted' : 'grab'} style={{ color: blockColor(scene, b.id) }} data-sel={selected === b.id || undefined} onPointerDown={e => props.onBlockDown(e, b)}>
-            {rect(centre(b.id), poses[b.id].angle, b.w, selected === b.id ? 'block on' : 'block')}
-            {scene.blocks.length > 1 && <text className="name" x={c.x - (b.w / 2) * PPM + 12} y={c.y - 8}>{blockName(scene, b.id)}</text>}
+            {rect(centre(b.id), poses[b.id].angle, b.w, selected === b.id ? 'block on' : 'block', b)}
+            {scene.blocks.length > 1 && <text className="name" x={isWedge(b) ? c.x - (b.wedge! > 0 ? 18 : -10) : c.x - (b.w / 2) * PPM + 12} y={isWedge(b) ? c.y + 14 : c.y - 8}>{blockName(scene, b.id)}</text>}
           </g>
         )
       })}
@@ -324,6 +356,7 @@ export default function Canvas(props: Props) {
         const q = startPose(scene, ghost.body)
         return <g className="ghost"><BodyShape scene={scene} b={ghost.body} p={{ ...q, contact: null }} selected /></g>
       })()}
+      {ghost?.wall && <g className="ghost"><WallShape w={ghost.wall} selected /></g>}
       {ghost?.pulley && <g className="ghost"><Wheel p={ghost.pulley} selected /></g>}
       {ghost?.block && (() => {
         const b = ghost.block
@@ -334,7 +367,7 @@ export default function Canvas(props: Props) {
         return (
           <g className="ghost">
             {guide && <line x1={guide[0].x} y1={guide[0].y} x2={guide[1].x} y2={guide[1].y} stroke="#A9C7F5" strokeWidth={3} />}
-            {rect(centreAt(base, angle), angle, b.w, 'block on')}
+            {rect(centreAt(base, angle), angle, b.w, 'block on', b)}
           </g>
         )
       })()}

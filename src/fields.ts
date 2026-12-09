@@ -5,7 +5,7 @@
 export type Charge = { id: string; x: number; y: number; q: number } // C
 export type Region = { id: string; kind: 'E' | 'B'; x: number; y: number; w: number; h: number; value: number; angle: number } // V/m or T
 export type Particle = { id: string; x: number; y: number; vx: number; vy: number; q: number; m: number; name?: string } // C, kg, m/s
-export type World = { v: 2; charges: Charge[]; regions: Region[]; particles: Particle[]; interact?: boolean; span: number; len?: number }
+export type World = { v: 2; charges: Charge[]; regions: Region[]; particles: Particle[]; interact?: boolean; span: number; len?: number; pair?: number } // pair: multiplier on the particle-particle force (1 unless migrated)
 
 export const WIDTH = 8, HEIGHT = 5, DURATION = 8
 export const K = 8.99e9
@@ -63,6 +63,7 @@ export type State = { x: number; y: number; vx: number; vy: number }
 function simulate(w: World, ps: Particle[], together: boolean): State[][] {
   const n = ps.length
   const L = w.len ?? 1, sig = w.span / DURATION
+  const G = w.pair ?? 1
   const A = ps.map(p => (sig * sig * p.q) / (p.m * L)) // scene units per playback s^2, per V/m
   const C = ps.map(p => (sig * p.q) / p.m) // rad per playback s, per T
   const S = ps.map(({ x, y, vx, vy }) => ({ x, y, vx: (vx * sig) / L, vy: (vy * sig) / L }))
@@ -75,7 +76,7 @@ function simulate(w: World, ps: Particle[], together: boolean): State[][] {
       for (let j = 0; j < n; j++) {
         if (j === i || !alive[j]) continue
         const dx = x - S[j].x, dy = y - S[j].y, r2 = dx * dx + dy * dy + EPS * EPS
-        const k = (K * ps[j].q) / (L * L * r2 * Math.sqrt(r2))
+        const k = (G * K * ps[j].q) / (L * L * r2 * Math.sqrt(r2))
         f.Ex += k * dx
         f.Ey += k * dy
         f.pair = Math.min(f.pair, Math.sqrt(r2))
@@ -153,12 +154,16 @@ const num = (v: unknown, lo: number, hi: number, what: string) => {
 // Files from before real units used µC, mg and seconds-long runs (a proton was 1 µC, 1 mg). They are converted to the same
 // motion at 1e5 times the speed: B x s/kappa, E and charges x s²/kappa, velocities x s, the 8 s of playback becoming 80 µs.
 const OLD = 1e5, KAPPA = E_C / MP
+// Grains pulled on each other with the SI force on µC and mg: a_i = K q_i q_j / (m_i r²) with q_i q_j / m_i in µC²/mg, i.e. a factor 1e-6
+// on the numbers. After conversion (q x E_C, m x MP, time / OLD) the same expression is smaller by E_C KAPPA / (1e-6 OLD²), so the
+// migrated world carries that factor in `pair`: the coupling between grains stays in the old ratio to the applied fields.
+export const PAIR_V1 = (1e-6 * OLD * OLD) / (E_C * KAPPA)
 function fromV1(raw: Record<string, unknown>): Record<string, unknown> {
   const f = (n: unknown, k: number) => (typeof n === 'number' ? n * k : n)
   const list = (a: unknown, g: (o: Record<string, unknown>) => object) =>
     Array.isArray(a) ? a.map(o => (o && typeof o === 'object' ? { ...o, ...g(o as Record<string, unknown>) } : o)) : a
   return {
-    ...raw, v: 2, span: DURATION / OLD,
+    ...raw, v: 2, span: DURATION / OLD, ...(raw.interact === true && { pair: PAIR_V1 }),
     charges: list(raw.charges, c => ({ q: f(c.q, (1e-9 * OLD * OLD) / KAPPA) })),
     regions: list(raw.regions, g => ({ value: f(g.value, (g.kind === 'B' ? OLD : OLD * OLD) / KAPPA) })),
     particles: list(raw.particles, p => ({ q: f(p.q, E_C), m: f(p.m, MP), vx: f(p.vx, OLD), vy: f(p.vy, OLD) })),
@@ -194,6 +199,7 @@ export function parseWorld(text: string): World {
       ...(typeof p.name === 'string' && p.name && { name: p.name.slice(0, 24) }),
     })),
     ...(raw.interact === true && { interact: true }),
+    ...(raw.pair !== undefined && { pair: num(raw.pair, 0, 1e30, 'pair coupling') }),
   }
 }
 

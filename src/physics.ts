@@ -35,13 +35,26 @@ export type Block = {
   w: number
   /** the block this one rests on; s is then its offset from that block's centre */
   on: string | null
+  /** a movable wedge: w is its base, this the angle of its inclined face (positive rises to the right); blocks rest on the face */
+  wedge?: number
 }
-/** b is another block, or null for an end fixed at (x, y) */
-export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number }
+/** a fixed end held on a wall: d is the distance along the wall from its start */
+export type Anchor = { id: string; d: number }
+/** b is another block, or null for an end fixed at (x, y), which follows its wall when there is one */
+export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number; wall?: Anchor }
+/** a fixed rigid surface starting at (x, y), going len along angle; side -1 flips which face is free (a ceiling is angle 0, side -1) */
+export type Wall = { id: string; x: number; y: number; len: number; angle: number; side: 1 | -1 }
+export const wallNormal = (w: Wall): Vec => ({ x: -w.side * Math.sin(rad(w.angle)), y: w.side * Math.cos(rad(w.angle)) })
+export const wallPoint = (w: Wall, d: number): Vec => ({ x: w.x + d * Math.cos(rad(w.angle)), y: w.y + d * Math.sin(rad(w.angle)) })
+export const isWedge = (b: Block) => b.wedge !== undefined
+/** height of a wedge, and the half length of its inclined face */
+export const wedgeHeight = (b: Block) => b.w * Math.abs(Math.tan(rad(b.wedge ?? 0)))
+export const faceHalf = (b: Block) => (isWedge(b) ? b.w / (2 * Math.cos(rad(b.wedge!))) : b.w / 2)
 /** mass is for a uniform disc wheel; absent or 0 is an ideal massless pulley */
 export type Pulley = { id: string; x: number; y: number; mass?: number }
-/** movable: block a hangs from a light movable pulley, so two lengths of string hold it (over a fixed pulley only) */
-export type Link = { id: string; a: string; b: string; over: string | null; movable?: boolean }
+/** movable: block a hangs from a light movable pulley, so two lengths of string hold it (over a fixed pulley only).
+ * b === null ties the string to a fixed point (x, y), which follows its wall when there is one. */
+export type Link = { id: string; a: string; b: string | null; over: string | null; movable?: boolean; x?: number; y?: number; wall?: Anchor }
 export const falls = (l: Link) => (l.movable && l.over ? 2 : 1)
 /** I/R² of a pulley wheel */
 export const wheelMass = (scene: Scene, id: string | null) => (scene.pulleys.find(p => p.id === id)?.mass ?? 0) / 2
@@ -60,6 +73,8 @@ export type Scene = {
   /** quantities treated as unknown ("<id>.mass", ".mus", ".muk", ".mag"), with the value each had when marked */
   vars?: Record<string, number>
   surfaces: Surface[]; blocks: Block[]; pulleys: Pulley[]; strings: Link[]; springs: Spring[]
+  /** fixed walls and ceilings: blocks collide with them (restitution e), rest against them and rub on them */
+  walls?: Wall[]
   /** rotating bodies: each its own system, not tied to blocks, strings or springs (see rigid.ts) */
   bodies?: Rigid[]
 }
@@ -90,10 +105,10 @@ export const surfaceOf = (scene: Scene, id: string | null) =>
   id === GROUND.id ? GROUND : scene.surfaces.find(s => s.id === id)
 const along = (angle: number): Vec => ({ x: Math.cos(rad(angle)), y: Math.sin(rad(angle)) })
 const across = (angle: number): Vec => ({ x: -Math.sin(rad(angle)), y: Math.cos(rad(angle)) })
-/** the inclination of whatever the block starts on */
+/** the inclination of whatever the block starts on; the face of a wedge adds its own angle */
 export const frameAngle = (scene: Scene, b: Block): number => {
   const under = scene.blocks.find(o => o.id === b.on)
-  return under ? frameAngle(scene, under) : surfaceOf(scene, b.surf)?.angle ?? 0
+  return under ? frameAngle(scene, under) + (under.wedge ?? 0) : surfaceOf(scene, b.surf)?.angle ?? 0
 }
 export const worldForces = (scene: Scene, b: Block) => {
   const ref = frameAngle(scene, b)
@@ -104,9 +119,16 @@ const topOf = (base: Vec, angle: number, offset: number): Vec => ({
   x: base.x + across(angle).x * BH + along(angle).x * offset,
   y: base.y + across(angle).y * BH + along(angle).y * offset,
 })
+/** where a block resting on `under` has its base, `offset` along the top face (or the inclined face of a wedge) */
+const faceOf = (under: Block, base: Vec, angle: number, offset: number): Vec => {
+  if (!isWedge(under)) return topOf(base, angle, offset)
+  const mid = { x: base.x + across(angle).x * wedgeHeight(under) / 2, y: base.y + across(angle).y * wedgeHeight(under) / 2 }
+  const t = along(angle + under.wedge!)
+  return { x: mid.x + t.x * offset, y: mid.y + t.y * offset }
+}
 export const baseOf = (scene: Scene, b: Block): Vec => {
   const under = scene.blocks.find(o => o.id === b.on)
-  if (under) return topOf(baseOf(scene, under), frameAngle(scene, under), b.s)
+  if (under) return faceOf(under, baseOf(scene, under), frameAngle(scene, under), b.s)
   const surf = surfaceOf(scene, b.surf)
   return surf ? pointAt(surf, b.s) : { x: b.x, y: b.y }
 }
@@ -139,6 +161,9 @@ export function stringGeometry(scene: Scene, l: Link, a: Vec, b: Vec) {
   const sideB = p ? Math.hypot(b.x - pb.x, b.y - pb.y) : 0
   return { pa, pb, sideA: falls(l) * sideA, sideB, length: falls(l) * sideA + sideB, ua: unit(pa, a), ub: unit(pb, b) }
 }
+
+/** the fixed point a string with b === null is tied to */
+export const fixedEnd = (l: { x?: number; y?: number }): Vec => ({ x: l.x ?? 0, y: l.y ?? 0 })
 
 const isTied = (scene: Scene, id: string) => scene.strings.some(l => l.a === id || l.b === id)
 
@@ -217,7 +242,9 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
     }
 
     const strings = scene.strings.flatMap((l, i) => {
-      const a = bodies.find(o => o.s.b.id === l.a), b = bodies.find(o => o.s.b.id === l.b)
+      const a = bodies.find(o => o.s.b.id === l.a)
+      // a string tied to a fixed point pulls against something that never moves
+      const b = l.b === null ? ({ s: { b: { mass: Infinity } }, vx: 0, vy: 0, centre: fixedEnd(l), forces: [] } as unknown as (typeof bodies)[number]) : bodies.find(o => o.s.b.id === l.b)
       if (!a || !b) return []
       const g = stringGeometry(scene, l, a.centre, b.centre)
       // largest rate a length may grow at; negative pulls a stretched string back
@@ -242,7 +269,25 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
       return [{ low, high, t: a.t, target, j: 0 }]
     }))
 
-    const impulses = () => [...bodies.flatMap(o => [o.jn, o.jf, o.jd]), ...strings.flatMap(c => [c.j, c.jb]), ...contacts.map(c => c.j)]
+    // a wall is a fixed surface: a block touching it gets a normal impulse and friction (wedges are not tested against walls)
+    const touchingWalls = (scene.walls ?? []).flatMap(w => bodies.flatMap(o => {
+      if (isWedge(o.s.b)) return []
+      const n = wallNormal(w), t = { x: Math.cos(rad(w.angle)), y: Math.sin(rad(w.angle)) }
+      const tb = along(o.s.angle), nb = across(o.s.angle)
+      const reach = (d: Vec) => (o.s.b.w / 2) * Math.abs(dot(tb, d)) + (BH / 2) * Math.abs(dot(nb, d))
+      const rel = { x: o.centre.x - w.x, y: o.centre.y - w.y }
+      const gap = dot(rel, n) - reach(n), u = dot(rel, t)
+      // beside the wall's ends, or well inside it, there is nothing to touch
+      if (u < -reach(t) || u > w.len + reach(t) || gap < -0.5) return []
+      const approach = -(o.s.vx * n.x + o.s.vy * n.y)
+      if (gap - approach * DT > 1e-6) return []
+      const target = approach > 0.2 ? scene.e * approach : gap > 0 ? -gap / DT : (-gap * 0.1) / DT
+      const atRest = Math.abs(o.s.vx * t.x + o.s.vy * t.y) < REST
+      return [{ id: w.id, o, n, t, target, atRest, mu: 0, jn: 0, jf: 0 }]
+    }))
+    const wallMu = (c: (typeof touchingWalls)[number]) => (scene.smooth ? 0 : c.atRest && !slipping.has(c.o.s) ? c.o.s.b.mus : c.o.s.b.muk)
+
+    const impulses = () => [...bodies.flatMap(o => [o.jn, o.jf, o.jd]), ...strings.flatMap(c => [c.j, c.jb]), ...contacts.map(c => c.j), ...touchingWalls.flatMap(c => [c.jn, c.jf])]
     for (let it = 0; it < ITERATIONS; it++) {
       const before = impulses()
       for (const o of bodies) {
@@ -297,6 +342,16 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
         push(c.low, c.t, c.j - j)
         c.j = j
       }
+      for (const c of touchingWalls) {
+        const m = c.o.s.b.mass
+        const jn = Math.max(0, c.jn + (c.target - (c.o.vx * c.n.x + c.o.vy * c.n.y)) * m)
+        push(c.o, c.n, jn - c.jn)
+        c.jn = jn
+        c.mu = wallMu(c)
+        const jf = Math.max(-c.mu * jn, Math.min(c.mu * jn, c.jf - (c.o.vx * c.t.x + c.o.vy * c.t.y) * m))
+        push(c.o, c.t, jf - c.jf)
+        c.jf = jf
+      }
       // stop once no impulse is still changing
       if (impulses().every((j, i) => Math.abs(j - before[i]) < 1e-10)) break
     }
@@ -304,8 +359,10 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
     // a block that broke free of static friction slides with kinetic friction: solve again
     const broke = bodies.filter(o =>
       o.atRest && !slipping.has(o.s) && o.s.b.accel === null && o.mu > o.s.b.muk && Math.abs(slide(o, o.t)) > 1e-7)
-    if (broke.length) {
+    const brokeWall = touchingWalls.filter(c => c.atRest && !slipping.has(c.o.s) && c.mu > c.o.s.b.muk && Math.abs(c.o.vx * c.t.x + c.o.vy * c.t.y) > 1e-7)
+    if (broke.length || brokeWall.length) {
       broke.forEach(o => slipping.add(o.s))
+      brokeWall.forEach(c => slipping.add(c.o.s))
       continue
     }
 
@@ -330,6 +387,10 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
         if (!kicks) wheel.wound += ((wheel.u + c.wheel.u) / 2) * DT
         wheel.u = c.wheel.u
       }
+    }
+    for (const c of touchingWalls) {
+      add(c.o, `N@${c.id}`, 'normal', c.n, c.jn)
+      add(c.o, `f@${c.id}`, 'friction', c.t, c.jf)
     }
     for (const c of contacts) {
       add(c.high, c.low.s.b.id, 'contact', c.t, c.j)
@@ -405,7 +466,7 @@ function advance(scene: Scene, o: State, vx: number, vy: number, lifted: boolean
 /** ids tied to the block by strings, itself included */
 function tied(scene: Scene, id: string) {
   const out = new Set([id])
-  for (const i of out) for (const l of scene.strings) if (l.a === i || l.b === i) out.add(l.a === i ? l.b : l.a)
+  for (const i of out) for (const l of scene.strings) if (l.b !== null && (l.a === i || l.b === i)) out.add(l.a === i ? l.b : l.a)
   return out
 }
 
@@ -419,7 +480,7 @@ function shareVelocities(scene: Scene, states: State[]) {
   let conflict = false
   for (const a of queue) {
     for (const l of scene.strings) {
-      if (l.a !== a.b.id && l.b !== a.b.id) continue
+      if ((l.a !== a.b.id && l.b !== a.b.id) || l.b === null) continue
       const b = states.find(s => s.b.id === (l.a === a.b.id ? l.b : l.a))!
       const g = stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle))
       const [mine, theirs] = l.a === a.b.id ? [g.ua, g.ub] : [g.ub, g.ua]
@@ -447,6 +508,7 @@ function bounds(scene: Scene) {
     ...scene.surfaces.flatMap(s => [s.x, pointAt(s, s.len).x]),
     ...scene.blocks.map(b => baseOf(scene, b).x),
     ...scene.pulleys.map(p => p.x),
+    ...(scene.walls ?? []).flatMap(w => [w.x, wallPoint(w, w.len).x]),
     ...scene.springs.filter(k => k.b === null).map(k => k.x),
   ]
   // a longer run is followed further
@@ -475,7 +537,7 @@ function move(scene: Scene, bodies: Bodies) {
     const u = byId.get(s.on!)!.s
     const offset = s.offset + ((o.vt + rel) / 2) * DT
     // off once its centre passes the edge of the block below
-    if (free || Math.abs(offset) > u.b.w / 2) {
+    if (free || Math.abs(offset) > faceHalf(u.b)) {
       s.on = null
       s.angle = 0
       s.x += ((s.vx + o.vx) / 2) * DT
@@ -484,10 +546,11 @@ function move(scene: Scene, bodies: Bodies) {
       s.vy = o.vy
       continue
     }
-    const t = along(u.angle)
+    const face = u.angle + (u.b.wedge ?? 0)
+    const t = along(face)
     s.offset = offset
-    s.angle = u.angle
-    ;({ x: s.x, y: s.y } = topOf(u, u.angle, offset))
+    s.angle = face
+    ;({ x: s.x, y: s.y } = faceOf(u.b, u, u.angle, offset))
     s.vx = u.vx + rel * t.x
     s.vy = u.vy + rel * t.y
   }
@@ -502,15 +565,19 @@ export function simulate(scene: Scene): Run {
     }
   })
   let conflict = shareVelocities(scene, states)
+  /** where the two ends of a string are: block centres, or a block and its fixed point */
+  const ends = (l: Link): [Vec, Vec] => {
+    const [a, b] = [l.a, l.b].map(id => states.find(s => s.b.id === id))
+    return [centreAt(a!, a!.angle), b ? centreAt(b, b.angle) : fixedEnd(l)]
+  }
   const lengths = scene.strings.map(l => {
-    const [a, b] = [l.a, l.b].map(id => states.find(s => s.b.id === id)!)
-    return stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle)).length
+    return stringGeometry(scene, l, ...ends(l)).length
   })
   const wheels = new Map<string, Wheel>()
   for (const l of scene.strings) {
     if (!wheelMass(scene, l.over)) continue
-    const [a, b] = [l.a, l.b].map(id => states.find(s => s.b.id === id)!)
-    const g = stringGeometry(scene, l, centreAt(a, a.angle), centreAt(b, b.angle))
+    const a = states.find(s => s.b.id === l.a)!
+    const g = stringGeometry(scene, l, ...ends(l))
     wheels.set(l.id, { u: falls(l) * dot(g.ua, { x: a.vx, y: a.vy }), wound: 0, a0: g.sideA, b0: g.sideB })
   }
   const wheelEnergy: number[] = []
@@ -625,7 +692,7 @@ export function senses(scene: Scene, run: Run): Record<string, number> {
         queue.push(other)
       }
       for (const l of scene.strings) {
-        if (l.a !== id && l.b !== id) continue
+        if ((l.a !== id && l.b !== id) || l.b === null) continue
         const [p, q] = [first(l.a), first(l.b)]
         const g = stringGeometry(scene, l, centreAt(p, p.angle), centreAt(q, q.angle))
         const [mine, theirs] = l.a === id ? [g.ua, g.ub] : [g.ub, g.ua]

@@ -45,3 +45,11 @@ test('marked values: reset to the marked value, moved by nudge, dropped when the
   assert.equal(probe.particles[0].vx, w.particles[0].vx)
   assert.ok(!liveKeys({ ...w, regions: [b] }).includes(`${e.id}.value`))
 })
+
+test('kit variables mark the particles they create', async () => {
+  const { kitKeys } = await import('./fields-vars.ts')
+  const ps = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(kitKeys(ps, { speed: true, q: true }, 'speed'), ['a.vx', 'a.vy', 'a.q', 'b.vx', 'b.vy', 'b.q'])
+  assert.deepEqual(kitKeys(ps, { spread: true }, 'position'), [])
+  assert.deepEqual(kitKeys(ps, { spread: true, m: true }, 'angle'), ['a.vx', 'a.vy', 'a.m', 'b.vx', 'b.vy', 'b.m'])
+})

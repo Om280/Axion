@@ -45,18 +45,24 @@ The topic list followed is the JEE Main one as published at https://www.vedantu.
 ## Playing and variables
 
 - Playback speed and looping are on every transport bar; Mechanics can also run for up to 60 s. "Hide graphs" gives the drawing the room.
-- The **x** button beside a value in Mechanics and the experiments turns it into a variable. Dependent numbers then read as multiples of the starting value (×1.50) and the graphs keep a dashed starting curve. The circuit, optics bench and fields builders do not have this yet.
+- The small symbol button beside a value (m, μ, V_th, …) turns it into a variable in Mechanics, the circuit, optics bench and fields builders and the experiments. Dependent numbers then read as multiples of the starting value (×1.50) and the graphs keep a dashed starting curve.
 
-## Builders and phones
+## Builders
 
-- Rotational motion has torque experiments: a force on a pivoted body, an offset push on a free body, a hinged rod, a massive pulley.
-- Charges and fields has particle species, beams, fixed-charge arrangements, particle–particle forces, field lines and equipotentials.
-- The circuit builder has AC sources, diodes, bulbs, rheostats, galvanometers and ground; the optics bench has slabs, prisms, screens and lens combinations.
-- Below 900 px wide the page is one scrolling column, with the inspector as a bottom sheet.
+- **Mechanics:** blocks, surfaces, inclines, forces, strings, pulleys, springs, **walls, ceilings and a movable wedge**. Springs and strings can be tied to a wall and follow it when it moves. Discs, rings, spheres and rods roll, slip or hinge, with forces, couples and impulses at a point. The equations panel shows the constraint equations (string lengths, contact with a wedge).
+- **Circuit:** AC sources at several frequencies, diodes, bulbs, rheostats, galvanometers, ground, a two-way switch you can throw during a run.
+- **Optics bench:** slabs, prisms (true ray trace with dispersion), apertures, screens, lens combinations; image positions are found from the traced rays.
+- **Fields:** particle species, beams, fixed-charge arrangements, particle–particle forces, field lines and equipotentials, in real SI units with a scale bar.
+- Rotational motion also has torque experiments (pivoted body, offset push, hinged rod, massive pulley).
+- Below 900 px wide the page is one scrolling column with the inspector as a bottom sheet; the Mechanics canvas takes pinch-zoom and two-finger pan.
 
 ## Typical questions
 
-About 60 recurring JEE question patterns in `src/pyq.ts` appear as one-click starting points on the experiment pages, each with a note on what to look for. They are written from the syllabus and the published domain weights (Mechanics and Electrodynamics carry most of Main), not copied from particular past papers.
+About 160 recurring JEE question patterns in `src/pyq.ts` appear as one-click starting points on the experiment pages, each with a note on what to look for. They are written from the syllabus and the published domain weights (Mechanics and Electrodynamics carry most of Main), not copied from particular past papers.
+
+## Deploy
+
+`npm run build` writes a static site to `dist/` that works from any folder (relative paths, hash routes). `.github/workflows/pages.yml` tests, builds and publishes to GitHub Pages on every push to `main`: enable Pages with source "GitHub Actions" in the repository settings.
 
 ## Simplifications
 

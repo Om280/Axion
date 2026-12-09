@@ -1,6 +1,7 @@
 // Viewing choices shared by every page: playback pace, hiding the graphs, and masking numbers that depend on variables.
 import { cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode } from 'react'
 import { mask } from './lab.ts'
+import Select from './Select.tsx'
 
 export function useStored<T>(key: string, initial: T) {
   const [value, set] = useState<T>(() => {
@@ -27,9 +28,7 @@ export const step = (t: number, seconds: number, duration: number, { speed, loop
 export function Pace({ speed, setSpeed, loop, setLoop }: ReturnType<typeof usePace>) {
   return (
     <>
-      <select aria-label="Playback speed" title="Playback speed" value={speed} onChange={e => setSpeed(+e.target.value)}>
-        {[0.1, 0.25, 0.5, 1, 2].map(s => <option key={s} value={s}>{s}×</option>)}
-      </select>
+      <Select label="Playback speed" title="Playback speed" value={speed} options={[0.1, 0.25, 0.5, 1, 2].map(s => ({ value: s, label: `${s}×` }))} onChange={v => setSpeed(+v)} />
       <button aria-pressed={loop} onClick={() => setLoop(!loop)} title="Start again when it reaches the end">Loop</button>
     </>
   )

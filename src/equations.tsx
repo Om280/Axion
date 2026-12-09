@@ -26,7 +26,8 @@ export function groupOf(scene: Scene, poses: Record<string, Sample>, id: string)
       }
       if (f.kind === 'tension') {
         const l = scene.strings.find(l => l.id === f.key)!
-        out.add(l.a === i ? l.b : l.a)
+        const other = l.a === i ? l.b : l.a
+        if (other) out.add(other)
       }
     }
   }
@@ -87,7 +88,10 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
       const color = f.kind === 'applied' || f.kind === 'drive' ? colorOf(scene, f) : undefined
       return [{ sign: Math.sign(c), hl: `${id}:${key}`, body, color, acting: f }]
     })
-    return { id, b, s, surf, e, a, sub, mass, projectile, terms, dir: directionName(axis, d) }
+    // a block riding a wedge that accelerates is not in equilibrium across the face
+    const across0 = surf ? { x: -Math.sin(rad(surf.angle)), y: Math.cos(rad(surf.angle)) } : { x: 0, y: 0 }
+    const moving = !!s.on && Math.abs(s.ax * across0.x + s.ay * across0.y) > 1e-3
+    return { id, b, s, surf, e, a, sub, mass, projectile, terms, moving, dir: directionName(axis, d) }
   })
 
   const group = blocks.length > 1
@@ -102,7 +106,7 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
   // adding the equations only cancels T and R when they lie along each block's axis
   const aligned = blocks.every(o => o.s.forces.filter(f => internal(f, o)).every(f => near(Math.abs(dot({ x: f.fx, y: f.fy }, o.e)), Math.hypot(f.fx, f.fy))))
 
-  const joined = scene.strings.filter(l => ids.includes(l.a))
+  const joined = scene.strings.filter((l): l is typeof l & { b: string } => ids.includes(l.a) && l.b !== null)
   const moving = joined.filter(l => falls(l) === 2)
   const wheels = joined.filter(l => wheelMass(scene, l.over))
   const accel = (id: string) => blocks.find(o => o.id === id)!.a
@@ -155,8 +159,8 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
               <>{sum(o.terms(o.e))}<mo>=</mo>{rest ? <mn>0</mn> : <>{o.mass}{o.projectile ? named('a', 'x') : common ? <mi>a</mi> : named('a', o.sub)}</>}</>,
               `${sym(massSymbol(scene, o.id))} = ${o.b.mass} kg,  g = ${G} m/s²${o.surf?.angle ? `,  θ = ${Math.abs(o.surf.angle)}°` : ''}`, blockColor(scene, o.id))}
             {(o.surf || o.projectile || other.length > 0) && section(
-              `${title}${o.surf ? 'Equilibrium, normal to the surface' : o.projectile ? 'Newton’s second law, vertical (up +)' : 'Horizontal'}`,
-              <>{sum(other)}<mo>=</mo>{o.projectile ? <>{o.mass}{named('a', 'y')}</> : <mn>0</mn>}</>,
+              `${title}${o.surf ? (o.moving ? 'Newton’s second law, normal to the surface' : 'Equilibrium, normal to the surface') : o.projectile ? 'Newton’s second law, vertical (up +)' : 'Horizontal'}`,
+              <>{sum(other)}<mo>=</mo>{o.projectile ? <>{o.mass}{named('a', 'y')}</> : o.moving ? <>{o.mass}{named('a', '⊥')}</> : <mn>0</mn>}</>,
               o.projectile ? `horizontal a = ${o.s.ax.toFixed(2)},  vertical a = ${o.s.ay.toFixed(2)} m/s²` : undefined, blockColor(scene, o.id))}
             {friction && section(`${title}${rest ? 'Static' : 'Kinetic'} friction`,
               <>{term(`${o.id}:f`, named('f', o.sub))}<mo>{rest ? '≤' : '='}</mo>{named('μ', rest ? 's' : 'k')}{term(`${o.id}:N`, named('N', o.sub))}</>,

@@ -62,6 +62,7 @@ const isSwitch = (p: Part) => p.kind === 'switch' || p.kind === 'spdt'
 const SYMBOL = (c: Circuit, p: Part, field: 'value' | 'set') => {
   const i = nameOf(c, p).slice(1), many = c.parts.filter(q => q.kind === p.kind).length > 1
   if (field === 'set') return sym(p.kind === 'ac' ? (many ? `f_${i}` : 'f') : p.kind === 'bulb' ? `P_${i}` : `x_${i}`)
+  if (p.kind === 'diode') return sym('V_th') // the threshold, not the diode itself
   return sym(p.kind === 'ac' ? `V_0${many ? i : ''}` : `${KINDS[p.kind].letter}_${i}`)
 }
 const LABEL: Partial<Record<Kind, string>> = { cell: 'EMF', ac: 'peak EMF', diode: 'threshold', rheostat: 'maximum', galvanometer: 'resistance' }
@@ -254,7 +255,7 @@ export default function CircuitBuilder() {
       <h2>{KINDS[part.kind].label} {part.kind === 'wire' ? '' : nameOf(circuit, part)}</h2>
       {KINDS[part.kind].unit && <Num key={part.id} label={LABEL[part.kind] ?? 'value'} unit={KINDS[part.kind].unit} value={part.value}
         min={KINDS[part.kind].min} max={KINDS[part.kind].max} onChange={value => update(part.id, { value }, 'value')}
-        variable={part.kind === 'diode' ? undefined : mark(part, 'value')} />}
+        variable={mark(part, 'value')} />}
       {setting && part.kind === 'rheostat' && (
         <label className={`${`${part.id}.set` in live ? 'varies on' : 'varies'}`}>slider<input type="range" min={0} max={1} step={0.01} value={part.set} onChange={e => update(part.id, { set: +e.target.value }, 'set')} />
           <i>{hide ? '' : `${fmt(resistance(part))} Ω`}</i>

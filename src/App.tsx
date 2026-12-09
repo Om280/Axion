@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import Canvas, { H, pxPerNewton, toWorld, W, type Ghost } from './Canvas.tsx'
+import { Maths } from './Lab.tsx'
+import { constraintLines } from './constraints.ts'
 import Equations, { groupOf, RigidEquations } from './equations.tsx'
 import ModuleSelect from './ModuleSelect.tsx'
+import Select from './Select.tsx'
 import Trail from './Trail.tsx'
 import { energies,
   alongPath, axisOf, baseOf, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
-  type Block, type Rigid, type Sample, type Scene, type Shape, type Surface, type Pulley, type Vec,
+  isWedge, type Block, type Rigid, type Sample, type Scene, type Shape, type Surface, type Pulley, type Vec, type Wall,
 } from './physics.ts'
 import { bodyEnergy, isRound, simulateBodies, startPose, type RSample } from './rigid.ts'
 import { pinchView } from './pinch.ts'
-import { anchorSpring, dropRigid, emptyScene, EXAMPLES, newBlock, newRigid, placeRigid, parseScene, placeBlock, placePulley, placeSurface, uid, VAR_RANGE, withValues } from './scene.ts'
+import { anchorSpring, anchorString, dropRigid, emptyScene, EXAMPLES, newBlock, newRigid, newWedge, placeRigid, parseScene, placeBlock, placePulley, placeSurface, syncAnchors, uid, VAR_RANGE, withValues } from './scene.ts'
 import { nudge } from './lab.ts'
 import { GraphsToggle, maskTree, Pace, step, usePace, SelectTag } from './view.tsx'
 import { appliedColor, blockName, bodyName, COLORS, massSymbol, symbolOf, blockColor } from './symbols.ts'
@@ -17,7 +20,7 @@ import { appliedColor, blockName, bodyName, COLORS, massSymbol, symbolOf, blockC
 const SAVE_KEY = 'axion-scene'
 const round = (v: number, step: number) => Math.round(v / step) * step
 
-type Tool = 'block' | 'surface' | 'incline' | 'force' | 'string' | 'pulley' | 'spring' | 'disc' | 'rod'
+type Tool = 'block' | 'surface' | 'incline' | 'force' | 'string' | 'pulley' | 'spring' | 'disc' | 'rod' | 'wall' | 'ceiling' | 'wedge'
 const ICONS: Record<string, ReactNode> = {
   Block: <rect x="5" y="7" width="14" height="11" />,
   Surface: <path d="M3 17H21M5 21l3-4M11 21l3-4M17 21l3-4" />,
@@ -28,6 +31,9 @@ const ICONS: Record<string, ReactNode> = {
   Spring: <path d="M3 12h3l2-5 3 10 3-10 3 10 2-5h2" />,
   Disc: <><circle cx="12" cy="12" r="8" /><path d="M12 12L18 8" /></>,
   Rod: <><path d="M5 17L19 7" strokeWidth="3" /><circle cx="5" cy="17" r="2" /></>,
+  Wall: <path d="M17 3V21M17 6l-4 3M17 11l-4 3M17 16l-4 3" />,
+  Ceiling: <path d="M3 7H21M6 7l3-4M11 7l3-4M16 7l3-4" />,
+  Wedge: <path d="M3 19H21L21 8Z" />,
 }
 
 const HOME = { x: 0, y: 0, w: W }
@@ -51,6 +57,13 @@ function dropSurface(scene: Scene, tool: Tool, p: Vec): Surface {
   const s: Surface = { id: uid(), x: 0, y: 0, len: tool === 'incline' ? 6 : 4, angle: tool === 'incline' ? 30 : 0 }
   const mid = pointAt(s, s.len / 2)
   return placeSurface(scene, s, p.x - mid.x, p.y - mid.y)
+}
+
+/** a new wall (vertical, free face to the right) or ceiling (flat, free face below) centred on p */
+function dropWall(tool: Tool, p: Vec): Wall {
+  return tool === 'ceiling'
+    ? { id: uid(), x: round(p.x - 2, 0.25), y: Math.max(0, round(p.y, 0.25)), len: 4, angle: 0, side: -1 }
+    : { id: uid(), x: round(p.x, 0.25), y: Math.max(0, round(p.y - 2, 0.25)), len: 4, angle: 90, side: -1 }
 }
 
 function Field({ label, value, min, max, step, unit, disabled, variable, onChange }: { label: ReactNode; value: number; min: number; max: number; step: number; unit?: string; disabled?: boolean; variable?: { on: boolean; toggle: () => void; symbol: string }; onChange: (v: number) => void }) {
@@ -183,6 +196,7 @@ export default function App() {
     const p = startPose(s, b)
     return { ...b, surf: null, x: p.x, y: p.y, v0: p.vx, vy0: p.vy, phi: (p.th * 180) / Math.PI }
   }
+  const patchWall = (id: string, p: Partial<Wall>) => edit(s => syncAnchors({ ...s, walls: s.walls?.map(w => (w.id === id ? { ...w, ...p } : w)) }))
   const remove = (id: string) => {
     setSelected(null)
     setTying(null)
@@ -192,8 +206,10 @@ export default function App() {
       surfaces: s.surfaces.filter(x => x.id !== id),
       bodies: s.bodies?.filter(b => b.id !== id).map(b => (b.surf === id ? freed(s, b) : b)),
       pulleys: s.pulleys.filter(x => x.id !== id),
-      strings: s.strings.filter(l => ![l.id, l.a, l.b, l.over].includes(id)),
-      springs: s.springs.filter(k => ![k.id, k.a, k.b].includes(id)),
+      strings: s.strings.filter(l => ![l.id, l.a, l.b, l.over].includes(id)).map(l => (l.wall?.id === id ? { ...l, wall: undefined } : l)),
+      // anchors on a deleted wall stay where they were, as fixed points
+      walls: s.walls?.filter(w => w.id !== id),
+      springs: s.springs.filter(k => ![k.id, k.a, k.b].includes(id)).map(k => (k.wall?.id === id ? { ...k, wall: undefined } : k)),
       // blocks whose support is removed stay where they were, in the air
       blocks: s.blocks.filter(b => b.id !== id).map(b => (b.surf === id || b.on === id ? { ...b, surf: null, on: null, s: 0, ...baseOf(s, b) } : b)),
     }))
@@ -338,8 +354,12 @@ export default function App() {
       const target = hit ?? scene.blocks.find(b => b.id === selected)
       if (target) addForce(target)
       else setMessage('Drop a force onto a block.')
-    } else if (tool === 'block') {
-      const b = placeBlock(scene, newBlock(), p)
+    } else if (tool === 'wall' || tool === 'ceiling') {
+      const w = dropWall(tool, p)
+      edit(s => ({ ...s, walls: [...(s.walls ?? []), w] }))
+      setSelected(w.id)
+    } else if (tool === 'block' || tool === 'wedge') {
+      const b = placeBlock(scene, tool === 'wedge' ? newWedge() : newBlock(), p)
       edit(s => ({ ...s, blocks: [...s.blocks, b] }))
       setSelected(b.id)
     } else if (tool === 'disc' || tool === 'rod') {
@@ -384,15 +404,28 @@ export default function App() {
     return true
   }
 
+  /** while tying, a press on a wall or empty space ties the second end of a spring or string there; true if it did */
+  const fixEnd = (p: Vec) => {
+    if (!tying?.a) return false
+    const a = scene.blocks.find(b => b.id === tying.a)!
+    lastEdit.current = 0
+    if (tying.kind === 'spring') {
+      const spring = anchorSpring(scene, a, p)
+      edit(s => ({ ...s, springs: [...s.springs, spring] }))
+      setSelected(spring.id)
+    } else {
+      const link = anchorString(scene, a, p, tying.over ?? null)
+      edit(s => ({ ...s, strings: [...s.strings, link] }))
+      setSelected(link.id)
+    }
+    setTying(null)
+    return true
+  }
+
   /** a press on empty canvas fixes a spring's far end, pans on drag, or deselects */
   const emptyDown = (e: ReactPointerEvent) => {
-    if (tying?.kind === 'spring' && tying.a) {
-      const spring = anchorSpring(scene, scene.blocks.find(b => b.id === tying.a)!, world(e))
-      lastEdit.current = 0
-      edit(s => ({ ...s, springs: [...s.springs, spring] }))
-      setTying(null)
-      return setSelected(spring.id)
-    }
+    if (tying?.a && fixEnd(world(e))) return
+
     const from = { x: e.clientX, y: e.clientY }
     const start = view
     const scale = svg.current!.getScreenCTM()!.a
@@ -410,7 +443,8 @@ export default function App() {
     setTying(null)
     drag(ev => {
       if (!inside(ev) || tool === 'force') setGhost(null)
-      else if (tool === 'block') setGhost({ block: placeBlock(scene, newBlock(), world(ev)) })
+      else if (tool === 'block' || tool === 'wedge') setGhost({ block: placeBlock(scene, tool === 'wedge' ? newWedge() : newBlock(), world(ev)) })
+      else if (tool === 'wall' || tool === 'ceiling') setGhost({ wall: dropWall(tool, world(ev)) })
       else if (tool === 'pulley') setGhost({ pulley: placePulley(scene, 'ghost', world(ev)) })
       else if (tool === 'disc' || tool === 'rod') setGhost({ body: dropRigid(scene, tool === 'disc' ? 'disc' : 'rod', world(ev)) })
       else setGhost({ surface: dropSurface(scene, tool, world(ev)) })
@@ -454,6 +488,12 @@ export default function App() {
       const { x, y } = placeSurface(scene, s, s.x + dx, s.y + dy)
       patchSurface(s.id, { x, y })
     })
+  const wallDown = (e: ReactPointerEvent, w: Wall) => {
+    if (tying?.a) { e.stopPropagation(); fixEnd(world(e)); return }
+    dragObject(e, w.id, (dx, dy) => {
+      patchWall(w.id, { x: Math.max(-50, Math.min(50, round(w.x + dx, 0.25))), y: Math.max(0, Math.min(50, round(w.y + dy, 0.25))) })
+    })
+  }
   const pulleyDown = (e: ReactPointerEvent, w: Pulley) => {
     if (pick('pulley', w.id)) return e.stopPropagation()
     dragObject(e, w.id, (dx, dy) => {
@@ -499,6 +539,7 @@ export default function App() {
   const block = scene.blocks.find(b => b.id === selected)
   const rigid = scene.bodies?.find(b => b.id === selected)
   const surface = scene.surfaces.find(s => s.id === selected)
+  const wall = scene.walls?.find(w => w.id === selected)
   const pulley = scene.pulleys.find(p => p.id === selected)
   const link = scene.strings.find(l => l.id === selected)
   const spring = scene.springs.find(k => k.id === selected)
@@ -571,8 +612,8 @@ export default function App() {
   const surfAngle = block && resting ? frameAngle(scene, block) : undefined
   const alongName = surfAngle === undefined ? (hanging ? 'up +' : 'right +') : surfAngle > 0 ? 'up-slope +' : surfAngle < 0 ? 'down-slope +' : 'right +'
   const hint = tying && (!tying.a ? `${tying.kind === 'string' ? 'String' : 'Spring'}: click the first block.`
-    : tying.kind === 'spring' ? 'Click a second block, or empty space to fix the other end.'
-    : tying.over ? 'Now click the second block.' : 'Click a pulley to pass over it, or the second block.')
+    : tying.kind === 'spring' ? 'Click a second block, or a wall or empty space to fix the other end.'
+    : tying.over ? 'Now click the second block, or a wall to tie the other end.' : 'Click a pulley to pass over it, a second block, or a wall to tie the other end.')
 
   return (
     <main data-vars={compare ? '' : undefined}>
@@ -593,10 +634,7 @@ export default function App() {
         <span />
         <button onClick={undo} disabled={!past.length} title="Ctrl+Z">Undo</button>
         <button onClick={redo} disabled={!future.length} title="Ctrl+Y">Redo</button>
-        <select aria-label="Load an example" value="" onChange={e => replace(EXAMPLES[e.target.value]())}>
-          <option value="" disabled>Examples</option>
-          {Object.keys(EXAMPLES).map(name => <option key={name}>{name}</option>)}
-        </select>
+        <Select label="Load an example" value="" placeholder="Examples" options={Object.keys(EXAMPLES).map(name => ({ value: name, label: name }))} onChange={name => replace(EXAMPLES[name]())} />
         <button onClick={() => file.current!.click()}>Import</button>
         <input ref={file} type="file" accept=".json,application/json" hidden
           onChange={e => { importScene(e.target.files?.[0]); e.target.value = '' }} />
@@ -624,12 +662,12 @@ export default function App() {
       </nav>
       <div className="stage">
         <Canvas scene={scene} poses={poses} selected={selected} group={group} ghost={ghost} svgRef={svg} hl={hl}
-          bposes={bposes} onBodyDown={bodyDown} onBlockDown={blockDown} onSurfaceDown={surfaceDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
+          bposes={bposes} onBodyDown={bodyDown} onBlockDown={blockDown} onSurfaceDown={surfaceDown} onWallDown={wallDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
           onStringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
           onSpringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
           onEmptyDown={emptyDown} view={view} impacts={run.impacts} t={t} />
         <Trail off={playing || !!ghost} />
-        <SelectTag label={rigid ? bodyName(scene, rigid.id) : block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}`.trim() : surface ? 'Surface' : pulley ? 'Pulley' : spring ? 'Spring' : link ? 'String' : null} />
+        <SelectTag label={rigid ? bodyName(scene, rigid.id) : block ? `${isWedge(block) ? 'Wedge' : 'Block'} ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}`.trim() : surface ? 'Surface' : wall ? (wall.angle === 0 && wall.side === -1 ? 'Ceiling' : 'Wall') : pulley ? 'Pulley' : spring ? 'Spring' : link ? 'String' : null} />
         <p className="notice" role="status">
           {hint || message || (run.conflict ? 'The given accelerations contradict the strings or contacts.'
             : scene.time && scene.blocks.length > 0 && run.duration < scene.time - 0.1 ? `Ends at ${run.duration.toFixed(1)} s: the blocks leave the scene or reach a pulley.` : '')}
@@ -650,9 +688,9 @@ export default function App() {
           <li><i style={{ borderColor: COLORS.v }} />Velocity</li>
           <li><i style={{ borderColor: COLORS.a, borderTopStyle: 'dashed' }} />Acceleration</li>
         </ul>
-        {(block || rigid || surface || pulley || link || spring) && (
+        {(block || rigid || surface || wall || pulley || link || spring) && (
           <aside className="props" key={selected}>
-            <h2>{rigid ? bodyName(scene, rigid.id) : block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}` : surface ? 'Surface' : pulley ? 'Pulley' : spring ? 'Spring' : 'String'}</h2>
+            <h2>{rigid ? bodyName(scene, rigid.id) : block ? `${isWedge(block) ? 'Wedge' : 'Block'} ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}` : surface ? 'Surface' : wall ? (wall.angle === 0 && wall.side === -1 ? 'Ceiling' : 'Wall') : pulley ? 'Pulley' : spring ? 'Spring' : 'String'}</h2>
             {rigid && (() => {
               const round = isRound(rigid), resting = !!rigid.surf
               const hinge = rigid.hinge !== null
@@ -660,15 +698,11 @@ export default function App() {
               return <>
                 <label className="kind">
                   <span>shape</span>
-                  <select value={rigid.shape} onChange={e => {
-                    const shape = e.target.value as Shape
-                    patchBody(rigid.id, shape === 'rod' ? { shape, size: 2, hinge: null } : rigid.shape === 'rod' ? { shape, size: 0.5, hinge: null } : { shape })
-                  }}>
-                    <option value="disc">Disc, I = ½mR²</option>
-                    <option value="ring">Ring, I = mR²</option>
-                    <option value="sphere">Solid sphere, I = ⅖mR²</option>
-                    <option value="rod">Rod, I = mL²/12</option>
-                  </select>
+                  <Select label="Shape" value={rigid.shape} options={[{ value: 'disc', label: 'Disc, I = ½mR²' }, { value: 'ring', label: 'Ring, I = mR²' }, { value: 'sphere', label: 'Solid sphere, I = ⅖mR²' }, { value: 'rod', label: 'Rod, I = mL²/12' }]}
+                    onChange={v => {
+                      const shape = v as Shape
+                      patchBody(rigid.id, shape === 'rod' ? { shape, size: 2, hinge: null } : rigid.shape === 'rod' ? { shape, size: 0.5, hinge: null } : { shape })
+                    }} />
                 </label>
                 <Field label="mass" unit="kg" min={0.1} max={100} step={0.5} variable={variable(`${rigid.id}.mass`, rigid.mass, 'm')} value={rigid.mass} onChange={mass => patchBody(rigid.id, { mass })} />
                 <Field label={round ? 'radius R' : 'length L'} unit="m" min={round ? 0.2 : 0.5} max={round ? 1.5 : 6} step={0.1} value={rigid.size} onChange={size => patchBody(rigid.id, { size })} />
@@ -698,10 +732,7 @@ export default function App() {
                       <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBody(rigid.id, { forces: rigid.forces.filter(x => x.id !== f.id) })}>×</button></legend>
                       <label className="kind">
                         <span>type</span>
-                        <select value={f.at === null ? 'steady' : 'impulse'} onChange={e => set({ at: e.target.value === 'steady' ? null : 0.5 })}>
-                          <option value="steady">Steady</option>
-                          <option value="impulse">Instantaneous</option>
-                        </select>
+                        <Select label="Force type" value={f.at === null ? 'steady' : 'impulse'} options={[{ value: 'steady', label: 'Steady' }, { value: 'impulse', label: 'Instantaneous' }]} onChange={v => set({ at: v === 'steady' ? null : 0.5 })} />
                       </label>
                       <Field label="size" variable={variable(`${f.id}.mag`, f.mag, torque ? 'τ' : key(f).join('_').replace(/_$/, ''))} unit={torque ? (f.at === null ? 'N·m' : 'N·m·s') : f.at === null ? 'N' : 'N·s'} min={torque ? -1000 : 0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
                       {f.at !== null && <Field label="at time" unit="s" min={0} max={9} step={0.1} value={f.at} onChange={at => set({ at })} />}
@@ -717,7 +748,15 @@ export default function App() {
             })()}
             {block && <>
               <Field label="mass" unit="kg" min={0.1} max={100} step={0.5} variable={variable(`${block.id}.mass`, block.mass, massSymbol(scene, block.id))} value={block.mass} onChange={mass => patchBlock(block.id, { mass })} />
-              <Field label="width" unit="m" min={0.4} max={5} step={0.2} value={block.w} onChange={w => patchBlock(block.id, { w })} />
+              <Field label={isWedge(block) ? 'base' : 'width'} unit="m" min={0.4} max={5} step={0.2} value={block.w} onChange={w => patchBlock(block.id, { w })} />
+              {isWedge(block) && <>
+                <Field label="face θ" unit="°" min={5} max={80} step={5} value={Math.abs(block.wedge!)} onChange={v => patchBlock(block.id, { wedge: Math.sign(block.wedge!) * v })} />
+                <label className="kind">
+                  <span>rises to</span>
+                  <Select label="Side" value={block.wedge! > 0 ? 'right' : 'left'} options={[{ value: 'right', label: 'the right' }, { value: 'left', label: 'the left' }]}
+                    onChange={v => patchBlock(block.id, { wedge: (v === 'right' ? 1 : -1) * Math.abs(block.wedge!) })} />
+                </label>
+              </>}
               <Field label={<>μ<sub>s</sub></>} variable={variable(`${block.id}.mus`, block.mus, 'μ_s')} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.mus} onChange={mus => patchBlock(block.id, { mus, muk: Math.min(mus, block.muk) })} />
               <Field label={<>μ<sub>k</sub></>} variable={variable(`${block.id}.muk`, block.muk, 'μ_k')} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.muk} onChange={muk => patchBlock(block.id, { muk, mus: Math.max(muk, block.mus) })} />
               <h3>Motion ({alongName})</h3>
@@ -738,10 +777,7 @@ export default function App() {
                     <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBlock(block.id, { forces: block.forces.filter(x => x.id !== f.id) })}>×</button></legend>
                     <label className="kind">
                       <span>type</span>
-                      <select value={f.at === null ? 'steady' : 'impulse'} onChange={e => set({ at: e.target.value === 'steady' ? null : 0.5 })}>
-                        <option value="steady">Steady</option>
-                        <option value="impulse">Instantaneous</option>
-                      </select>
+                      <Select label="Force type" value={f.at === null ? 'steady' : 'impulse'} options={[{ value: 'steady', label: 'Steady' }, { value: 'impulse', label: 'Instantaneous' }]} onChange={v => set({ at: v === 'steady' ? null : 0.5 })} />
                     </label>
                     <Field label="size" variable={variable(`${f.id}.mag`, f.mag, symbolOf(scene, block.id, { kind: 'applied', key: f.id }).join('_').replace(/_$/, ''))} unit={f.at === null ? 'N' : 'N·s'} min={0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
                     {f.at !== null && <Field label="at time" unit="s" min={0} max={9} step={0.1} value={f.at} onChange={at => set({ at })} />}
@@ -756,23 +792,28 @@ export default function App() {
               <Field label="θ" unit="°" min={-80} max={80} step={5} value={surface.angle} onChange={angle => patchSurface(surface.id, { angle })} />
               <Field label="length" unit="m" min={0.5} max={20} step={0.5} value={surface.len} onChange={len => patchSurface(surface.id, { len })} />
             </>}
+ {wall && <>
+              <Field label="x" unit="m" min={-50} max={50} step={0.25} value={wall.x} onChange={x => patchWall(wall.id, { x })} />
+              <Field label="y" unit="m" min={0} max={50} step={0.25} value={wall.y} onChange={y => patchWall(wall.id, { y })} />
+              <Field label="length" unit="m" min={0.5} max={20} step={0.5} value={wall.len} onChange={len => patchWall(wall.id, { len })} />
+              <Field label="θ" unit="°" min={-180} max={180} step={5} value={wall.angle} onChange={angle => patchWall(wall.id, { angle })} />
+              <button onClick={() => { lastEdit.current = 0; patchWall(wall.id, { side: wall.side === 1 ? -1 : 1 }) }}>Flip side</button>
+              <p>Fixed and rigid; the hatching is its solid side. Blocks bounce off it with e, press against it, and rub on it with their own μ. Tie a spring or string to it with the Spring or String tool.</p>
+            </>}
             {pulley && <>
               <Field label="mass" unit="kg" min={0} max={100} step={0.5} value={pulley.mass ?? 0}
                 onChange={mass => edit(s => ({ ...s, pulleys: s.pulleys.map(p => (p.id === pulley.id ? { ...p, mass: mass >= 0.1 ? mass : undefined } : p)) }))} />
               <p>Fixed axle, no friction. Mass 0 is an ideal pulley; otherwise it is a uniform disc. Drop it near the end of a surface to snap.</p>
             </>}
             {link && <>
-              {link.over && <label className="kind">
+              {link.over && link.b && <label className="kind">
                 <span>movable</span>
-                <select value={link.movable ? link.a : ''} onChange={e => {
-                  // the movable end is stored as end a
-                  const id = e.target.value
-                  edit(s => ({ ...s, strings: s.strings.map(l => (l.id !== link.id ? l
-                    : { id: l.id, over: l.over, a: id === l.b ? l.b : l.a, b: id === l.b ? l.a : l.b, ...(id ? { movable: true } : {}) })) }))
-                }}>
-                  <option value="">None</option>
-                  {[link.a, link.b].map(id => <option key={id} value={id}>Pulley on block {blockName(scene, id)}</option>)}
-                </select>
+                <Select label="Movable pulley" value={link.movable ? link.a ?? '' : ''} options={[{ value: '', label: 'None' }, ...[link.a, link.b].filter((id): id is string => id !== null).map(id => ({ value: id, label: `Pulley on block ${blockName(scene, id)}` }))]}
+                  onChange={id => {
+                    // the movable end is stored as end a
+                    edit(s => ({ ...s, strings: s.strings.map(l => (l.id !== link.id ? l
+                      : { id: l.id, over: l.over, a: id === l.b ? l.b! : l.a, b: id === l.b ? l.a : l.b, ...(id ? { movable: true } : {}) })) }))
+                  }} />
               </label>}
               <p>Light and inextensible. A movable pulley is light and hangs the block on two lengths of string; use it on a hanging block.</p>
             </>}
@@ -794,11 +835,8 @@ export default function App() {
         <input type="range" aria-label="Time" min={0} max={duration} step={0.01} value={t} onChange={e => { setPlaying(false); setT(+e.target.value) }} />
         <output>{t.toFixed(2)} s</output>
         <Pace {...pace} />
-        <select aria-label="Run length" title="How long to simulate" value={scene.time ?? ''}
-          onChange={e => { const time = +e.target.value; edit(s => ({ ...s, time: time || undefined })) }}>
-          <option value="">Auto length</option>
-          {[10, 20, 30, 60].map(s => <option key={s} value={s}>{s} s</option>)}
-        </select>
+        <Select label="Run length" title="How long to simulate" value={scene.time ?? ''} options={[{ value: '', label: 'Auto length' }, ...[10, 20, 30, 60].map(s => ({ value: s, label: `${s} s` }))]}
+          onChange={v => { const time = +v; edit(s => ({ ...s, time: time || undefined })) }} />
       </div>
       <div className="graphs">{graphs}</div>
       <div className="equations">
@@ -807,7 +845,16 @@ export default function App() {
         {rigid
           ? bodyEquations(rigid)
           : block
-            ? equations()
+            ? <>
+              {equations()}
+              {constraintLines(scene, group, poses, !compare).map(([title, math, note]) => (
+                <section key={title}>
+                  <h3>{title}</h3>
+                  {math && <Maths src={math} />}
+                  {note && <p className="num">{note}</p>}
+                </section>
+              ))}
+            </>
             : <section><p>Select a block or a rotating body to see its equations.</p></section>}
       </div>
     </main>

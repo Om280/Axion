@@ -97,9 +97,68 @@ export function analyse(b: Bench) {
     const angle = (b.angle * Math.PI) / 180
     const height = !Number.isFinite(s) ? Infinity : (b.far ? (B + s * D) * angle : (A + s * C) * h) + off[0] + s * off[1]
     const m = b.far || b.point || !Number.isFinite(s) ? NaN : A + s * C
-    return { element: e, s, x: e.x + out * s, height, m, real: s > 0 && Number.isFinite(s) }
+    // after a prism the paraxial matrix is not enough: take the image from the rays actually traced
+    const traced = met.slice(0, i + 1).some(t => t.e.kind === 'prism') ? tracedImage(b, met, i, out) : null
+    return traced ? { element: e, ...traced } : { element: e, s, x: e.x + out * s, height, m, real: s > 0 && Number.isFinite(s) }
   })
   return { met, M, F: Math.abs(S[2]) < 1e-9 ? Infinity : -1 / S[2], images }
+}
+
+/** where the three drawn rays start: [height, slope] */
+export function startsOf(b: Bench): [number, number][] {
+  const met = sequence(b)
+  // three rays from the object tip, or a parallel bundle from a far object
+  const first = met[0]?.e.x ?? LENGTH
+  const slope = Math.tan((b.angle * Math.PI) / 180)
+  const gap = first - b.x || 1
+  // the usual three: parallel to the axis, through the centre, and through the first element's focus (aimed at the near focus for a converging one)
+  const e0 = met[0]?.e
+  const toFocus = e0 && (e0.kind === 'lens' || e0.kind === 'mirror') && e0.f ? e0.x - e0.f - b.x : 0
+  const oy = b.point ? 0 : b.h
+  return b.far
+    ? [-10, 0, 10].map(y => [y - slope * first, slope])
+    : b.point ? [-10, 0, 10].map(t => [0, t / gap])
+      : [[oy, 0], [oy, -oy / gap], Math.abs(toFocus) > 1 ? [oy, -oy / toFocus] : [oy, (-oy / 2 - oy) / gap]]
+}
+
+export type Line = { p: [number, number]; d: [number, number] }
+/**
+ * the point nearest to all the lines (least squares); null if they are parallel. One line has no meeting point, so the point of it
+ * nearest to `ref` (where the light started) stands in.
+ */
+export function meetPoint(lines: Line[], ref: [number, number]): [number, number] | null {
+  const ls = lines.map(({ p, d }) => ({ p, d: [d[0] / Math.hypot(...d), d[1] / Math.hypot(...d)] }))
+  if (ls.length === 1) {
+    const { p, d } = ls[0], t = (ref[0] - p[0]) * d[0] + (ref[1] - p[1]) * d[1]
+    return [p[0] + t * d[0], p[1] + t * d[1]]
+  }
+  let a = 0, b = 0, c = 0, r0 = 0, r1 = 0
+  for (const { p, d } of ls) { // each line adds the squared distance to it: (I − d dᵀ)
+    const m00 = 1 - d[0] * d[0], m01 = -d[0] * d[1], m11 = 1 - d[1] * d[1]
+    a += m00; b += m01; c += m11
+    r0 += m00 * p[0] + m01 * p[1]; r1 += m01 * p[0] + m11 * p[1]
+  }
+  const det = a * c - b * b
+  return ls.length < 2 || det < 1e-10 * ls.length ** 2 ? null : [(c * r0 - b * r1) / det, (a * r1 - b * r0) / det]
+}
+
+/**
+ * the image after element i when a prism came before it: where the emergent rays meet, or appear to come from when they diverge.
+ * Rays that miss a prism, or never get out, are left out. null when no ray gets through (the paraxial image is then all there is).
+ */
+function tracedImage(b: Bench, met: { e: Element }[], i: number, out: number): Omit<Image, 'element'> | null {
+  const cut = met[i].e.kind === 'screen' || met[i].e.kind === 'aperture' ? i : i + 1 // those two stop the rays: look at the light just before
+  const sub = { ...b, elements: [...new Set(met.slice(0, cut).map(t => t.e))] }
+  const hits = met.slice(0, cut).filter(t => t.e.kind === 'prism').length
+  const starts = startsOf(b)
+  const rays = starts.map(([y, u]) => trace(sub, y, u)).filter(r => !r.ended && r.prisms.length === hits)
+  const dir = rays.some(r => r.dir === out) ? out : rays[0]?.dir // a ray turned back by the prism is another bundle
+  const lines = rays.filter(r => r.dir === dir).map(r => ({ end: r.points.at(-1)!, d: [r.dir, r.slope] as [number, number] }))
+  if (!lines.length) return null
+  const at = meetPoint(lines.map(l => ({ p: l.end, d: l.d })), [b.far ? 0 : b.x, starts[1][0]])
+  if (!at) return { s: Infinity, x: out * Infinity, height: Infinity, m: NaN, real: false }
+  const [X, Y] = at
+  return { s: out * (X - met[i].e.x), x: X, height: Y, m: b.far || b.point || !b.h ? NaN : Y / b.h, real: lines.every(l => (X - l.end[0]) * dir > 0) }
 }
 
 /**

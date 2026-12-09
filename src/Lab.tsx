@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { clamp, defaults, fit, fmt, INK, type Curve, type Lab, type Shape, mask, nudge, symbolName, type Frame } from './lab.ts'
 import { GraphsToggle, maskTree, SelectTag, useStored } from './view.tsx'
+import Select from './Select.tsx'
 import Trail from './Trail.tsx'
 import type { Question } from './pyq.ts'
 import ModuleSelect from './ModuleSelect.tsx'
@@ -168,9 +169,7 @@ export default function LabPage({ store, module, title, lab, questions = [] }: P
       <div className="controls">
         {lab.controls.filter(c => !c.hidden).map(c => c.options ? (
           <label key={c.key} className="pick">{c.label}
-            <select value={p[c.key]} onChange={e => change({ [c.key]: +e.target.value })}>
-              {c.options.map((o, i) => <option key={o} value={i}>{o}</option>)}
-            </select>
+            <Select label={c.label} value={p[c.key]} options={c.options.map((o, i) => ({ value: i, label: o }))} onChange={v => change({ [c.key]: +v })} />
           </label>
         ) : (
           <label key={c.key} className="slide">

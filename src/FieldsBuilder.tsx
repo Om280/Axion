@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactElement } from 'react'
+import Select from './Select.tsx'
 import { useBuilderVars } from './builder-vars.ts'
 import { arrange, autoSpan, beam, DURATION, E_C, EXAMPLES, fieldAt, HEIGHT, K, MAX, newCharge, newParticle, newRegion, parseWorld, runAll, SPECIES, species, U_KG, VMAX, WIDTH, type Arrangement, type Charge, type Particle, type Region, type Spread, type State, type World } from './fields.ts'
 import { Curve } from './fields-curve.tsx'
 import { equipotentials, fieldLines } from './fields-lines.ts'
 import { chargeUnit, massUnit, scaled, speedUnit, units, type Unit } from './fields-units.ts'
-import { liveKeys, moved, reset } from './fields-vars.ts'
+import { kitKeys, liveKeys, moved, reset, type KitMark } from './fields-vars.ts'
 import { ACC, BLUE, clamp, FIELD, fmt, FORCE, INK, mask, MUTE, VEL } from './lab.ts'
 import { Maths } from './Lab.tsx'
 import { drag, Num, Shell, useClock, useDoc } from './Shell.tsx'
@@ -41,6 +42,9 @@ export default function FieldsBuilder() {
   const clock = useClock(DURATION)
   const [show, setShow] = useState({ arrows: true, lines: false, equi: false })
   const [kit, setKit] = useState({ species: 'proton', q: 1, m: 1, n: 5, spread: 'position' as Spread, amount: 1, speed: 1e6, shape: 'dipole' as Arrangement, count: 4, charge: 5, size: 2 })
+  const [kv, setKv] = useState<Partial<Record<KitMark, boolean>>>({}) // kit values marked as variables: the particles made from them are marked too
+  const kvar = (m: KitMark, symbol: string) => ({ on: !!kv[m], symbol, toggle: () => setKv({ ...kv, [m]: !kv[m] }) })
+  const [held, setHeld] = useState<Record<string, Unit> | null>(null) // units frozen while an input has focus, so that typing 1000 in mT does not turn the label into T
   const charge = w.charges.find(o => o.id === selected)
   const region = w.regions.find(o => o.id === selected)
   const chosen = Math.max(0, w.particles.findIndex(o => o.id === selected))
@@ -82,9 +86,10 @@ export default function FieldsBuilder() {
     doc.set({ ...w, charges: without(w.charges), regions: without(w.regions), particles: without(w.particles) })
     setSelected(null)
   }
-  const addMany = (list: 'particles' | 'charges', items: Particle[] | Charge[]) => {
+  const addMany = (list: 'particles' | 'charges', items: Particle[] | Charge[], spread: string = 'position') => {
     if (w[list].length + items.length > MAX[list]) return doc.report(`No room: at most ${MAX[list]} ${list}.`)
     commit({ ...w, [list]: [...w[list], ...items] })
+    if (list === 'particles') kitKeys(items, kv, spread).forEach(key => { const [id, f] = key.split('.'); flip(key, (items.find(o => o.id === id) as unknown as Record<string, number>)[f]) })
     setSelected(items[0].id)
     clock.seek(0)
   }
@@ -107,6 +112,9 @@ export default function FieldsBuilder() {
   const Es = Math.max(w.charges.reduce((s, c) => s + (K * Math.abs(c.q)) / (L * L), 0), ...w.regions.filter(r => r.kind === 'E').map(r => Math.abs(r.value)))
   const lines = useMemo(() => show.lines ? fieldLines((x, y) => { const f = fieldAt(w, x, y); return [f.Ex, f.Ey] }, w.charges, WIDTH, HEIGHT) : [], [w, show.lines])
   const equi = useMemo(() => show.equi && w.charges.length ? equipotentials((x, y) => fieldAt(w, x, y).V, WIDTH, HEIGHT) : null, [w, show.equi])
+  const stepOf = (W: World | null) => (W && show.equi && W.charges.length ? equipotentials((x, y) => fieldAt(W, x, y).V, WIDTH, HEIGHT).step : 0)
+  const step1 = useMemo(() => stepOf(startW), [startW, show.equi]) // eslint-disable-line react-hooks/exhaustive-deps
+  const step2 = useMemo(() => stepOf(probeW), [probeW, show.equi]) // eslint-disable-line react-hooks/exhaustive-deps
   const arrows = useMemo(() => {
     const out: ReactElement[] = []
     if (!show.arrows) return out
@@ -210,11 +218,11 @@ export default function FieldsBuilder() {
 
   // inspector
   const sp = selectedParticle
-  const qU = chargeUnit((charge ?? sp)?.q ?? 0)
-  const mU = massUnit(sp?.m ?? 1)
-  const vU = speedUnit(sp ? Math.max(Math.abs(sp.vx), Math.abs(sp.vy)) : 0)
-  const gU = scaled(region?.value ?? 0, region?.kind === 'E' ? 'V/m' : 'T')
-  const kitU = speedUnit(kit.speed)
+  const qU = held?.qU ?? chargeUnit((charge ?? sp)?.q ?? 0)
+  const mU = held?.mU ?? massUnit(sp?.m ?? 1)
+  const vU = held?.vU ?? speedUnit(sp ? Math.max(Math.abs(sp.vx), Math.abs(sp.vy)) : 0)
+  const gU = held?.gU ?? scaled(region?.value ?? 0, region?.kind === 'E' ? 'V/m' : 'T')
+  const kitU = held?.kitU ?? speedUnit(kit.speed)
   const spreadU: Unit = kit.spread === 'position' ? lu : kit.spread === 'speed' ? kitU : { k: 1, name: '°' }
   const spreadMax = kit.spread === 'position' ? 5 * L : kit.spread === 'speed' ? VMAX : 90
   const inspector = charge ? (
@@ -247,49 +255,43 @@ export default function FieldsBuilder() {
 
   const k = (change: Partial<typeof kit>) => setKit({ ...kit, ...change })
   const panel = (
-    <>
+    <div className="hold" onFocus={() => setHeld(h => h ?? { qU, mU, vU, gU, kitU })} onBlur={() => setHeld(null)}>
       {inspector}
       <details open={!inspector}>
         <summary>Time and scale</summary>
         <Num label="playback covers" unit={tu.name} value={w.span / tu.k} min={1e-24 / tu.k} max={1e6 / tu.k} variable={variable('span', w.span, 'T')} onChange={v => doc.set({ ...w, span: v * tu.k }, 'span')} />
         <button onClick={() => doc.set({ ...w, span: autoSpan(w) })}>Fit to the motion</button>
-        <p className="num">The 8 s of playback are {fmt(w.span / tu.k)} {tu.name} of real time. {fmt(WIDTH)} × {fmt(HEIGHT)} scene units, 1 unit = {fmt(L / lu.k)} {lu.name}.</p>
+        <p className="num">The 8 s of playback are {fmt(w.span / tu.k)} {tu.name} of real time. {fmt(WIDTH)} × {fmt(HEIGHT)} scene units, Scale: 1 unit = {fmt(L / lu.k)} {lu.name}.</p>
       </details>
       <details>
         <summary>Add particles</summary>
         <label className="kind">species
-          <select value={kit.species} onChange={e => k({ species: e.target.value })}>
-            {Object.entries(SPECIES).map(([key, o]) => <option key={key} value={key}>{o.name}</option>)}
-            <option value="custom">Custom</option>
-          </select>
+          <Select label="Species" value={kit.species} options={[...Object.entries(SPECIES).map(([key, o]) => ({ value: key, label: o.name })), { value: 'custom', label: 'Custom' }]} onChange={v => k({ species: v })} />
         </label>
         {kit.species === 'custom' && (
           <>
-            <Num label="charge" unit="e" value={kit.q} min={-1e4} max={1e4} onChange={q => k({ q })} />
-            <Num label="mass" unit="u" value={kit.m} min={1e-4} max={1e9} onChange={m => k({ m })} />
+            <Num label="charge" unit="e" value={kit.q} min={-1e4} max={1e4} variable={kvar('q', 'q')} onChange={q => k({ q })} />
+            <Num label="mass" unit="u" value={kit.m} min={1e-4} max={1e9} variable={kvar('m', 'm')} onChange={m => k({ m })} />
           </>
         )}
         <p>{kit.species === 'custom' ? `${fmt(kit.q)} e, ${fmt(kit.m)} u` : `${fmt(SPECIES[kit.species].e)} e, ${fmt(SPECIES[kit.species].u)} u`}</p>
-        <Num label="speed right" unit={kitU.name} value={kit.speed / kitU.k} min={-VMAX / kitU.k} max={VMAX / kitU.k} onChange={v => k({ speed: v * kitU.k })} />
+        <Num label="speed right" unit={kitU.name} value={kit.speed / kitU.k} min={-VMAX / kitU.k} max={VMAX / kitU.k} variable={kvar('speed', 'v')} onChange={v => k({ speed: v * kitU.k })} />
         <button onClick={() => addMany('particles', [make(1, 2.5, kit.speed, 0)])}>Add one</button>
         <h3>Add a beam</h3>
         <Num label="particles" value={kit.n} min={2} max={20} onChange={n => k({ n: Math.round(n) })} />
         <label className="kind">spread in
-          <select value={kit.spread} onChange={e => { const spread = e.target.value as Spread; k({ spread, amount: spread === 'position' ? 1 : spread === 'speed' ? kit.speed / 4 : 10 }) }}>
-            <option value="position">position</option><option value="speed">speed</option><option value="angle">direction</option>
-          </select>
+          <Select label="Spread" value={kit.spread} options={[{ value: 'position', label: 'position' }, { value: 'speed', label: 'speed' }, { value: 'angle', label: 'direction' }]}
+            onChange={v => { const spread = v as Spread; k({ spread, amount: spread === 'position' ? 1 : spread === 'speed' ? kit.speed / 4 : 10 }) }} />
         </label>
-        <Num label="spread" unit={spreadU.name} value={kit.spread === 'position' ? (kit.amount * L) / lu.k : kit.amount / spreadU.k} min={0} max={spreadMax / spreadU.k}
+        <Num label="spread" unit={spreadU.name} value={kit.spread === 'position' ? (kit.amount * L) / lu.k : kit.amount / spreadU.k} min={0} max={spreadMax / spreadU.k} variable={kit.spread === 'position' ? undefined : kvar('spread', 'Δ')}
           onChange={v => k({ amount: kit.spread === 'position' ? (v * lu.k) / L : v * spreadU.k })} />
-        <button onClick={() => addMany('particles', beam(make, kit.n, { x: 0.5, y: 2.5 }, { vx: kit.speed, vy: 0 }, kit.spread, kit.amount))}>Add a beam</button>
+        <button onClick={() => addMany('particles', beam(make, kit.n, { x: 0.5, y: 2.5 }, { vx: kit.speed, vy: 0 }, kit.spread, kit.amount), kit.spread)}>Add a beam</button>
       </details>
       <details>
         <summary>Add charges</summary>
         <label className="kind">arrangement
-          <select value={kit.shape} onChange={e => k({ shape: e.target.value as Arrangement })}>
-            <option value="dipole">dipole</option><option value="quadrupole">quadrupole</option><option value="line">line of n</option>
-            <option value="polygon">regular n-gon</option><option value="plates">parallel plates</option>
-          </select>
+          <Select label="Arrangement" value={kit.shape} options={[['dipole', 'dipole'], ['quadrupole', 'quadrupole'], ['line', 'line of n'], ['polygon', 'regular n-gon'], ['plates', 'parallel plates']].map(([value, label]) => ({ value, label }))}
+            onChange={v => k({ shape: v as Arrangement })} />
         </label>
         {(kit.shape === 'line' || kit.shape === 'polygon' || kit.shape === 'plates') &&
           <Num label={kit.shape === 'plates' ? 'per plate' : 'n'} value={kit.count} min={kit.shape === 'polygon' ? 3 : 2} max={kit.shape === 'plates' ? 12 : 20} onChange={count => k({ count: Math.round(count) })} />}
@@ -304,7 +306,7 @@ export default function FieldsBuilder() {
         <label className="check"><input type="checkbox" checked={show.equi} onChange={e => setShow({ ...show, equi: e.target.checked })} />equipotentials</label>
         <label className="check"><input type="checkbox" checked={w.interact === true} onChange={e => doc.set({ ...w, interact: e.target.checked || undefined })} />particles repel or attract each other</label>
       </details>
-    </>
+    </div>
   )
 
   return (
@@ -373,13 +375,13 @@ export default function FieldsBuilder() {
           <circle cx={px(probe.x)} cy={py(probe.y)} r={4} fill={INK} />
           <text x={px(probe.x) - 12} y={py(probe.y) - 8} fill={INK}>P</text>
           <path d={`M10 ${HEIGHT * S - 14}h${S}M10 ${HEIGHT * S - 18}v8M${10 + S} ${HEIGHT * S - 18}v8`} stroke={MUTE} fill="none" />
-          <text x={10} y={HEIGHT * S - 22} fill={MUTE}>{fmt(L / lu.k)} {lu.name}</text>
+          <text x={10} y={HEIGHT * S - 22} fill={MUTE}>1 unit = {fmt(L / lu.k)} {lu.name}</text>
         </g>
       </svg>
       {(lines.length > 0 || equi) && (
         <ul className="legend">
           {lines.length > 0 && <li><i style={{ borderColor: FIELD }} />field lines, from + to −</li>}
-          {equi && <li><i style={{ borderColor: ACC, opacity: 0.6 }} />{on ? 'equipotentials' : `equipotentials, every ${units().eng(equi.step, 'V')}`}</li>}
+          {equi && <li><i style={{ borderColor: ACC, opacity: 0.6 }} />{(() => { const e = units(), t = e.eng(equi.step, 'V'); return `equipotentials, every ${on ? mask(t, units(e.used).eng(step1, 'V'), units(e.used).eng(step2, 'V')) : t}` })()}</li>}
         </ul>
       )}
     </Shell>

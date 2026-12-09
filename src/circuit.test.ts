@@ -203,3 +203,13 @@ test('two AC sources at different frequencies: the resistor sees the sum, and ph
   assert.ok(Math.max(...v) > 15.5 && Math.min(...v) < -15.5) // the beat envelope reaches V1 + V2
   assert.equal(solve(EXAMPLES['Series LCR at resonance']()).freqs.length, 1)
 })
+
+test('a diode threshold moves what depends on it, so that marking it as a variable has something to mask', () => {
+  const peak = (vth: number) => {
+    const c = EXAMPLES['Half-wave rectifier']()
+    const s = solve({ ...c, parts: c.parts.map(p => (p.kind === 'diode' ? { ...p, value: vth } : p)) })
+    return Math.max(...s.traces[of(c, 'resistor').id].v)
+  }
+  near(peak(0.7), 11.3, 0.01)
+  near(peak(3), 9, 0.01)
+})

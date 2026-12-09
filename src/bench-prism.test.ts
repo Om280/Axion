@@ -100,3 +100,33 @@ test('variables: marked values are replaced, stale marks are dropped', () => {
   assert.equal(f.elements[0].f, 50)
   assert.deepEqual(live(b, { [`${id}.n`]: 1.5, 'gone.n': 1, 'obj.h': 3 }), [`${id}.n`, 'obj.h'])
 })
+
+test('image through a thin prism sits at the thin-prism shift (n − 1) A u, from the traced rays', async () => {
+  const { analyse, newElement } = await import('./bench.ts')
+  const b = { v: 1 as const, far: false, point: true, x: 0, h: 0, angle: 0, elements: [newElement('prism', 50, 0, { apex: 2, n: 1.5 })] }
+  const im = analyse(b).images[0]
+  near(im.height, 0.5 * 2 * RAD * 50, 0.08) // the object seems moved towards the apex
+  near(im.x, 0, 1)
+  assert.equal(im.real, false)
+})
+
+test('meetPoint: two lines meet where both pass; one line gives its foot nearest to the source; parallel lines never meet', async () => {
+  const { meetPoint } = await import('./bench.ts')
+  const p = meetPoint([{ p: [10, 1], d: [1, -0.1] }, { p: [10, -1], d: [1, 0.1] }], [0, 0])!
+  near(p[0], 20, 1e-9); near(p[1], 0, 1e-9)
+  const q = meetPoint([{ p: [10, 2], d: [1, 0] }], [0, 5])!
+  near(q[0], 0, 1e-9); near(q[1], 2, 1e-9)
+  assert.equal(meetPoint([{ p: [0, 1], d: [1, 0] }, { p: [0, -1], d: [1, 0] }], [0, 0]), null)
+})
+
+test('a thick prism image lies close to every emergent ray, a far object is imaged at infinity', async () => {
+  const { analyse, newElement, startsOf, trace } = await import('./bench.ts')
+  const b = { v: 1 as const, far: false, point: true, x: 0, h: 0, angle: 0, elements: [newElement('prism', 60, 0, { apex: 60, n: 1.5 })] }
+  const im = analyse(b).images[0]
+  for (const [y, u] of startsOf(b)) {
+    const r = trace(b, y, u), [x, h] = r.points.at(-1)!, d = Math.hypot(1, r.slope)
+    if (r.dir !== 1) continue // turned back by total reflection: not part of the bundle
+    assert.ok(Math.abs((im.x - x) * r.slope - (im.height - h) * r.dir) / d < 6, 'marker near the backward extension')
+  }
+  assert.equal(analyse({ ...b, far: true, point: false, elements: [newElement('prism', 60, 0, { apex: 4, n: 1.5 })] }).images[0].s, Infinity)
+})

@@ -1,5 +1,5 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { analyse, describe, displacement, EXAMPLES, LENGTH, nameOf, newElement, parseBench, sequence, slabShift, trace, type Bench, type Element } from './bench.ts'
+import { analyse, describe, displacement, EXAMPLES, LENGTH, nameOf, newElement, parseBench, sequence, startsOf, slabShift, trace, type Bench, type Element } from './bench.ts'
 import { angles, cauchy, COLOURS, minimum, RAD, size } from './bench-prism.ts'
 import { live, moved } from './bench-vars.ts'
 import { useBuilderVars } from './builder-vars.ts'
@@ -54,23 +54,6 @@ const PALETTE = Object.entries(KINDS).map(([id, k]) => ({
 }))
 
 const f4 = (v: number) => String(+v.toFixed(4))
-
-/** where the three drawn rays start: [height, slope] */
-function startsOf(b: Bench): [number, number][] {
-  const met = sequence(b)
-  // three rays from the object tip, or a parallel bundle from a far object
-  const first = met[0]?.e.x ?? LENGTH
-  const slope = Math.tan((b.angle * Math.PI) / 180)
-  const gap = first - b.x || 1
-  // the usual three: parallel to the axis, through the centre, and through the first element's focus (aimed at the near focus for a converging one)
-  const e0 = met[0]?.e
-  const toFocus = e0 && (e0.kind === 'lens' || e0.kind === 'mirror') && e0.f ? e0.x - e0.f - b.x : 0
-  const oy = b.point ? 0 : b.h
-  return b.far
-    ? [-10, 0, 10].map(y => [y - slope * first, slope])
-    : b.point ? [-10, 0, 10].map(t => [0, t / gap])
-      : [[oy, 0], [oy, -oy / gap], Math.abs(toFocus) > 1 ? [oy, -oy / toFocus] : [oy, (-oy / 2 - oy) / gap]]
-}
 
 /** what the middle ray does in each prism */
 const prismHits = (b: Bench) => trace(b, ...startsOf(b)[1]).prisms
@@ -164,7 +147,7 @@ function equationsOf(bench: Bench) {
       )}
       {telescope && <section><h3>Telescope in normal adjustment</h3><Maths src="M = − [f_o|f_e]" /><p className="num">angular magnification = {fmt(D)}</p></section>}
       {magnifier && <section><h3>Magnifying power, image at infinity</h3><Maths src="M = [θ_{image}|h / 25]" /><p className="num">M = {fmt(-25 * C)}</p></section>}
-      <section><p className="num">Thin lenses and mirrors, rays close to the axis; prisms are traced exactly.</p></section>
+      <section><p className="num">Thin lenses and mirrors, rays close to the axis; prisms are traced exactly, and an image after one is where the traced rays meet or appear to come from.</p></section>
     </>
   )
 }

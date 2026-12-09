@@ -38,3 +38,10 @@ export const moved = (w: World, vars: Record<string, number>) =>
     const [lo, hi] = RANGE[field] ?? [-3 * s, 3 * s]
     return nudge(now, lo, hi)
   })
+
+export type KitMark = 'speed' | 'spread' | 'q' | 'm'
+/** the keys to mark on freshly made particles when the kit values in `marks` are variables (position spread moves nothing markable) */
+export const kitKeys = (ps: { id: string }[], marks: Partial<Record<KitMark, boolean>>, spread: string): string[] => {
+  const fields = [...(marks.speed || (marks.spread && spread !== 'position') ? ['vx', 'vy'] : []), ...(marks.q ? ['q'] : []), ...(marks.m ? ['m'] : [])]
+  return ps.flatMap(p => fields.map(f => `${p.id}.${f}`))
+}

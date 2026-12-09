@@ -1,6 +1,7 @@
 // What the builders share: a saved, undoable document, a playback clock, canvas dragging and the page frame.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import ModuleSelect from './ModuleSelect.tsx'
+import Select from './Select.tsx'
 import Trail from './Trail.tsx'
 import { GraphsToggle, Pace, SelectTag, step, usePace } from './view.tsx'
 
@@ -167,10 +168,8 @@ export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, pla
         <span />
         <button disabled={!doc.canUndo} onClick={doc.undo}>Undo</button>
         <button disabled={!doc.canRedo} onClick={doc.redo}>Redo</button>
-        <select className="modules" aria-label="Examples" value="" onChange={e => doc.set(examples[e.target.value]())}>
-          <option value="" disabled>Examples</option>
-          {Object.keys(examples).map(name => <option key={name}>{name}</option>)}
-        </select>
+        <Select className="modules" label="Examples" value="" placeholder="Examples" options={Object.keys(examples).map(name => ({ value: name, label: name }))}
+          onChange={name => doc.set(examples[name]())} />
         <button onClick={() => input.current!.click()}>Import</button>
         <button onClick={save}>Export</button>
         <button onClick={() => doc.set(empty())}>Clear</button>
