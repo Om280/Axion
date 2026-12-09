@@ -284,7 +284,7 @@ export const conductionLab: Lab = {
     const total = p.L1 + p.L2
     const w1 = (p.L1 / total) * 600
     const T = (x: number) => (x <= p.L1 ? p.Th + ((c.mid - p.Th) * x) / p.L1 : c.mid + ((p.Tc - c.mid) * (x - p.L1)) / p.L2)
-    const py = (v: number) => 190 - ((v - p.Tc) / (p.Th - p.Tc)) * 140
+    const py = (v: number) => 190 - ((v - p.Tc) / (p.Th - p.Tc || 1)) * 140
     return {
       shapes: [
         rect(100, 260, w1, 120, '#3a2f2a'), rect(100 + w1, 260, 600 - w1, 120, '#2a3340'),

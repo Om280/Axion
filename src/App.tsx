@@ -1,19 +1,23 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import Canvas, { H, pxPerNewton, toWorld, W, type Ghost } from './Canvas.tsx'
-import Equations, { groupOf } from './equations.tsx'
+import Equations, { groupOf, RigidEquations } from './equations.tsx'
 import ModuleSelect from './ModuleSelect.tsx'
 import Trail from './Trail.tsx'
 import { energies,
   alongPath, axisOf, baseOf, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
-  type Block, type Sample, type Scene, type Surface, type Pulley, type Vec,
+  type Block, type Rigid, type Sample, type Scene, type Shape, type Surface, type Pulley, type Vec,
 } from './physics.ts'
-import { anchorSpring, emptyScene, EXAMPLES, newBlock, parseScene, placeBlock, placePulley, placeSurface, uid } from './scene.ts'
-import { appliedColor, blockName, COLORS, symbolOf } from './symbols.ts'
+import { bodyEnergy, isRound, simulateBodies, startPose, type RSample } from './rigid.ts'
+import { pinchView } from './pinch.ts'
+import { anchorSpring, dropRigid, emptyScene, EXAMPLES, newBlock, newRigid, placeRigid, parseScene, placeBlock, placePulley, placeSurface, uid, VAR_RANGE, withValues } from './scene.ts'
+import { nudge } from './lab.ts'
+import { GraphsToggle, maskTree, Pace, step, usePace, SelectTag } from './view.tsx'
+import { appliedColor, blockName, bodyName, COLORS, massSymbol, symbolOf, blockColor } from './symbols.ts'
 
 const SAVE_KEY = 'axion-scene'
 const round = (v: number, step: number) => Math.round(v / step) * step
 
-type Tool = 'block' | 'surface' | 'incline' | 'force' | 'string' | 'pulley' | 'spring'
+type Tool = 'block' | 'surface' | 'incline' | 'force' | 'string' | 'pulley' | 'spring' | 'disc' | 'rod'
 const ICONS: Record<string, ReactNode> = {
   Block: <rect x="5" y="7" width="14" height="11" />,
   Surface: <path d="M3 17H21M5 21l3-4M11 21l3-4M17 21l3-4" />,
@@ -22,6 +26,8 @@ const ICONS: Record<string, ReactNode> = {
   String: <path d="M4 6c6 0 10 12 16 12" />,
   Pulley: <><circle cx="12" cy="13" r="6" /><path d="M12 13V3" /></>,
   Spring: <path d="M3 12h3l2-5 3 10 3-10 3 10 2-5h2" />,
+  Disc: <><circle cx="12" cy="12" r="8" /><path d="M12 12L18 8" /></>,
+  Rod: <><path d="M5 17L19 7" strokeWidth="3" /><circle cx="5" cy="17" r="2" /></>,
 }
 
 const HOME = { x: 0, y: 0, w: W }
@@ -47,10 +53,10 @@ function dropSurface(scene: Scene, tool: Tool, p: Vec): Surface {
   return placeSurface(scene, s, p.x - mid.x, p.y - mid.y)
 }
 
-function Field({ label, value, min, max, step, unit, disabled, onChange }: { label: ReactNode; value: number; min: number; max: number; step: number; unit?: string; disabled?: boolean; onChange: (v: number) => void }) {
+function Field({ label, value, min, max, step, unit, disabled, variable, onChange }: { label: ReactNode; value: number; min: number; max: number; step: number; unit?: string; disabled?: boolean; variable?: { on: boolean; toggle: () => void; symbol: string }; onChange: (v: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
   return (
-    <label>
+    <label className={variable ? (variable.on ? 'varies on' : 'varies') : undefined}>
       <span>{label}</span>
       <input type="number" min={min} max={max} step={step} disabled={disabled} value={draft ?? Math.round(value * 100) / 100}
         onChange={e => {
@@ -60,11 +66,14 @@ function Field({ label, value, min, max, step, unit, disabled, onChange }: { lab
         }}
         onBlur={() => setDraft(null)} />
       <i>{unit}</i>
+      {variable && <button type="button" className="var" aria-pressed={variable.on} onClick={variable.toggle} aria-label={`Treat as a variable (${variable.symbol.replace('_', ' ')})`}
+        title={`Treat ${variable.symbol.replace('_', '')} as a variable: its numbers are hidden from the equations, but changing it still shows the effect`}>
+        {variable.symbol.split('_')[0]}{variable.symbol.includes('_') && <sub>{variable.symbol.split('_')[1]}</sub>}</button>}
     </label>
   )
 }
 
-function Graph({ title, values, t, duration, extra = [] }: { title: ReactNode; values: number[]; t: number; duration: number; extra?: { values: number[]; color: string }[] }) {
+function Graph({ title, values, t, duration, extra = [], color = COLORS.v }: { title: ReactNode; values: number[]; t: number; duration: number; color?: string; extra?: { values: number[]; color: string; dash?: boolean }[] }) {
   const end = sampleIndex(values, duration)
   const shown = values.slice(0, end + 1)
   const all = [...shown, ...extra.flatMap(s => s.values.slice(0, end + 1))]
@@ -81,8 +90,8 @@ function Graph({ title, values, t, duration, extra = [] }: { title: ReactNode; v
         <text x="38" y={y(0) + 4} textAnchor="end">0</text>
         {lo < 0 && <text x="38" y={y(lo) + 4} textAnchor="end">{lo.toFixed(1)}</text>}
         <text x="344" y="127" textAnchor="end">{duration.toFixed(1)} s</text>
-        <polyline fill="none" stroke={COLORS.v} strokeWidth="2" points={path(values)} />
-        {extra.map(s => <polyline key={s.color} fill="none" stroke={s.color} strokeWidth="2" points={path(s.values)} />)}
+        {extra.map((s, i) => <polyline key={i} fill="none" stroke={s.color} strokeWidth="2" strokeDasharray={s.dash ? '4 4' : undefined} points={path(s.values)} />)}
+        <polyline fill="none" stroke={color} strokeWidth="2" points={path(values)} />
         <path d={`M${x(t)} 14V114`} stroke="#A9C7F5" />
       </svg>
     </figure>
@@ -95,7 +104,7 @@ export default function App() {
   const [view, setView] = useState(HOME)
   const [past, setPast] = useState<Scene[]>([])
   const [future, setFuture] = useState<Scene[]>([])
-  const [selected, setSelected] = useState<string | null>(() => scene.blocks[0]?.id ?? null)
+  const [selected, setSelected] = useState<string | null>(() => scene.blocks[0]?.id ?? scene.bodies?.[0]?.id ?? null)
   const [hl, setHl] = useState<string | null>(null)
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -105,10 +114,26 @@ export default function App() {
   const [message, setMessage] = useState(initial.problem)
   const svg = useRef<SVGSVGElement>(null)
   const file = useRef<HTMLInputElement>(null)
+  const viewRef = useRef(view)
+  viewRef.current = view
+  /** the pointer that began the current press, and whether two fingers have since taken it over */
+  const lastDown = useRef(-1)
+  const pinched = useRef(false)
   const lastEdit = useRef(0)
   const run = useMemo(() => simulate(scene), [scene])
   const energy = useMemo(() => energies(scene, run), [scene, run])
+  // rotating bodies are their own system: simulated apart from the blocks
+  const brun = useMemo(() => simulateBodies(scene), [scene])
+  const duration = scene.bodies?.length ? Math.max(run.duration, brun.duration) : run.duration
   const senses = useMemo(() => sensesOf(scene, run), [scene, run])
+  // with variables, two more runs show what depends on them: one at the starting values, one with them moved
+  const compare = useMemo(() => {
+    if (!scene.vars) return null
+    const start = withValues(scene, key => scene.vars![key])
+    const probe = withValues(scene, (_, field, now) => nudge(now, VAR_RANGE[field][0], VAR_RANGE[field][1]))
+    return { start, probe, startRun: simulate(start), probeRun: simulate(probe), startBodies: simulateBodies(start), probeBodies: simulateBodies(probe) }
+  }, [scene])
+  const pace = usePace()
 
   useEffect(() => {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(scene)) } catch { setMessage('Could not save in this browser. Use Export.') }
@@ -143,15 +168,21 @@ export default function App() {
     lastEdit.current = 0
     edit(() => next)
     setTying(null)
-    setSelected(next.blocks[0]?.id ?? null)
+    setSelected(next.blocks[0]?.id ?? next.bodies?.[0]?.id ?? null)
   }
 
   const patchBlock = (id: string, p: Partial<Block>) => edit(s => ({ ...s, blocks: s.blocks.map(b => (b.id === id ? { ...b, ...p } : b)) }))
+  const patchBody = (id: string, p: Partial<Rigid>) => edit(s => ({ ...s, bodies: s.bodies?.map(b => (b.id === id ? { ...b, ...p } : b)) }))
   const patchSurface = (id: string, p: Partial<Surface>) => edit(s => ({
     ...s,
     surfaces: s.surfaces.map(x => (x.id === id ? { ...x, ...p } : x)),
     blocks: s.blocks.map(b => (b.surf === id && p.len ? { ...b, s: Math.min(b.s, p.len) } : b)),
   }))
+  /** a body whose surface is removed stays where it was, in the air */
+  const freed = (s: Scene, b: Rigid): Rigid => {
+    const p = startPose(s, b)
+    return { ...b, surf: null, x: p.x, y: p.y, v0: p.vx, vy0: p.vy, phi: (p.th * 180) / Math.PI }
+  }
   const remove = (id: string) => {
     setSelected(null)
     setTying(null)
@@ -159,6 +190,7 @@ export default function App() {
     edit(s => ({
       ...s,
       surfaces: s.surfaces.filter(x => x.id !== id),
+      bodies: s.bodies?.filter(b => b.id !== id).map(b => (b.surf === id ? freed(s, b) : b)),
       pulleys: s.pulleys.filter(x => x.id !== id),
       strings: s.strings.filter(l => ![l.id, l.a, l.b, l.over].includes(id)),
       springs: s.springs.filter(k => ![k.id, k.a, k.b].includes(id)),
@@ -180,17 +212,17 @@ export default function App() {
     if (!playing) return
     let last = performance.now()
     let frame = requestAnimationFrame(function tick(now) {
-      const dt = Math.max(0, now - last) / 1000
+      const seconds = Math.max(0, now - last) / 1000
       last = now
-      setT(v => Math.min(run.duration, v + dt))
+      setT(v => step(v, seconds, duration, pace))
       frame = requestAnimationFrame(tick)
     })
     return () => cancelAnimationFrame(frame)
-  }, [playing, run])
-  useEffect(() => { if (t >= run.duration) setPlaying(false) }, [t, run])
+  }, [playing, duration, pace.speed, pace.loop])
+  useEffect(() => { if (t >= duration) setPlaying(false) }, [t, duration])
 
   const toggle = () => {
-    if (!playing && t >= run.duration) setT(0)
+    if (!playing && t >= duration) setT(0)
     setPlaying(!playing)
   }
 
@@ -228,7 +260,48 @@ export default function App() {
       zoom(Math.exp(e.deltaY * 0.0012), local(e))
     }
     el.addEventListener('wheel', wheel, { passive: false })
-    return () => el.removeEventListener('wheel', wheel)
+    // two touches pinch to zoom and pan together; one touch keeps dragging blocks and the canvas
+    const touches = new Map<number, Vec>()
+    let pinch: { start: typeof view; ids: number[]; a: DOMPoint; b: DOMPoint } | null = null
+    const user = (inv: DOMMatrix, p: Vec) => new DOMPoint(p.x, p.y).matrixTransform(inv)
+    const press = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      if (!touches.size) pinched.current = false
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      if (touches.size !== 2) return
+      e.stopPropagation()
+      pinched.current = true
+      const [[ia, a], [ib, b]] = [...touches]
+      const inv = el.getScreenCTM()!.inverse()
+      pinch = { start: viewRef.current, ids: [ia, ib], a: user(inv, a), b: user(inv, b) }
+      ;(pinch as { inv?: DOMMatrix }).inv = inv
+    }
+    const slide = (e: PointerEvent) => {
+      if (!touches.has(e.pointerId)) return
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const [a, b] = pinch ? pinch.ids.map(i => touches.get(i)) : []
+      if (!pinch || !a || !b) return
+      const inv = (pinch as { inv?: DOMMatrix }).inv!
+      setView(pinchView(pinch.start, pinch.a, pinch.b, user(inv, a), user(inv, b), W / 4, W * 2.5))
+    }
+    const lift = (e: PointerEvent) => {
+      touches.delete(e.pointerId)
+      if (touches.size < 2) pinch = null
+    }
+    const note = (e: PointerEvent) => { lastDown.current = e.pointerId }
+    window.addEventListener('pointerdown', note, true)
+    el.addEventListener('pointerdown', press, true)
+    window.addEventListener('pointermove', slide)
+    window.addEventListener('pointerup', lift)
+    window.addEventListener('pointercancel', lift)
+    return () => {
+      el.removeEventListener('wheel', wheel)
+      window.removeEventListener('pointerdown', note, true)
+      el.removeEventListener('pointerdown', press, true)
+      window.removeEventListener('pointermove', slide)
+      window.removeEventListener('pointerup', lift)
+      window.removeEventListener('pointercancel', lift)
+    }
   }, [])
   const world = (e: { clientX: number; clientY: number }) => { const p = local(e); return toWorld(p.x, p.y) }
   const inside = (e: PointerEvent) => {
@@ -236,11 +309,17 @@ export default function App() {
     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
   }
   const drag = (move: (e: PointerEvent) => void, up?: (e: PointerEvent) => void) => {
+    // only the finger that began the press moves it, and not once a pinch has taken over
+    const id = lastDown.current
+    const own = (e: PointerEvent) => id < 0 || e.pointerId === id
+    const go = move
+    move = e => { if (own(e) && !pinched.current) go(e) }
     const end = (e: PointerEvent) => {
+      if (!own(e)) return
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', end)
       window.removeEventListener('pointercancel', end)
-      up?.(e)
+      if (!pinched.current) up?.(e)
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', end)
@@ -262,6 +341,10 @@ export default function App() {
     } else if (tool === 'block') {
       const b = placeBlock(scene, newBlock(), p)
       edit(s => ({ ...s, blocks: [...s.blocks, b] }))
+      setSelected(b.id)
+    } else if (tool === 'disc' || tool === 'rod') {
+      const b = dropRigid(scene, tool === 'disc' ? 'disc' : 'rod', p)
+      edit(s => ({ ...s, bodies: [...(s.bodies ?? []), b] }))
       setSelected(b.id)
     } else if (tool === 'pulley') {
       const w = placePulley(scene, uid(), p)
@@ -329,6 +412,7 @@ export default function App() {
       if (!inside(ev) || tool === 'force') setGhost(null)
       else if (tool === 'block') setGhost({ block: placeBlock(scene, newBlock(), world(ev)) })
       else if (tool === 'pulley') setGhost({ pulley: placePulley(scene, 'ghost', world(ev)) })
+      else if (tool === 'disc' || tool === 'rod') setGhost({ body: dropRigid(scene, tool === 'disc' ? 'disc' : 'rod', world(ev)) })
       else setGhost({ surface: dropSurface(scene, tool, world(ev)) })
     }, ev => {
       setGhost(null)
@@ -356,6 +440,13 @@ export default function App() {
     dragObject(e, b.id, (dx, dy) => {
       const { surf, on, s, x, y } = placeBlock(scene, b, { x: from.x + dx, y: from.y + dy })
       patchBlock(b.id, { surf, on, s, x, y })
+    })
+  }
+  const bodyDown = (e: ReactPointerEvent, b: Rigid) => {
+    const from = startPose(scene, b)
+    dragObject(e, b.id, (dx, dy) => {
+      const next = placeRigid(scene, b, { x: from.x + dx, y: from.y + dy })
+      edit(s => ({ ...s, bodies: s.bodies?.map(o => (o.id === b.id ? next : o)) }))
     })
   }
   const surfaceDown = (e: ReactPointerEvent, s: Surface) =>
@@ -403,28 +494,76 @@ export default function App() {
 
   const poses: Record<string, Sample> = {}
   for (const b of scene.blocks) poses[b.id] = run.samples[b.id][sampleIndex(run.samples[b.id], t)]
+  const bposes: Record<string, RSample> = {}
+  for (const b of scene.bodies ?? []) bposes[b.id] = brun.samples[b.id][sampleIndex(brun.samples[b.id], t)]
   const block = scene.blocks.find(b => b.id === selected)
+  const rigid = scene.bodies?.find(b => b.id === selected)
   const surface = scene.surfaces.find(s => s.id === selected)
   const pulley = scene.pulleys.find(p => p.id === selected)
   const link = scene.strings.find(l => l.id === selected)
   const spring = scene.springs.find(k => k.id === selected)
   const group = block ? groupOf(scene, poses, block.id) : []
 
-  let graphs: ReactNode = <p className="empty">Select a block to see its graphs.</p>
-  if (block) {
+  let graphs: ReactNode = <p className="empty">Select a block or a rotating body to see its graphs.</p>
+  if (rigid) {
+    const samples = brun.samples[rigid.id]
+    const e = bodyEnergy(rigid, samples)
+    graphs = <>
+      <Graph title="Speed of the centre, m/s" t={t} duration={duration} values={samples.map(p => Math.hypot(p.vx, p.vy))} />
+      <Graph title="Angular velocity (counter-clockwise +), rad/s" color={COLORS.a} t={t} duration={duration} values={samples.map(p => p.w)} />
+      <Graph t={t} duration={duration} values={e.Kt} extra={[{ values: e.Kr, color: COLORS.a }, { values: e.Kt.map((k, i) => k + e.Kr[i]), color: '#A9C7F5' }]}
+        title={<>Kinetic energy, J: <span style={{ color: COLORS.v }}>translational</span> <span style={{ color: COLORS.a }}>rotational</span> <span style={{ color: '#A9C7F5' }}>total</span></>} />
+    </>
+  } else if (block) {
     const samples = run.samples[block.id]
     const d = senses[block.id]
     const { v, x } = alongPath(scene, block.id, samples, d)
     const axis = `${directionName(axisOf(scene, block.id, samples[0]), d)} +`
     const flying = samples.some(s => s.surf === null && s.on === null && axisOf(scene, block.id, s).x === 1)
+    // the dashed line is the motion with every variable at its starting value
+    const before = compare && alongPath(compare.start, block.id, compare.startRun.samples[block.id], d)
+    const ghosted = (values?: number[]) => (values ? [{ values, color: '#8A877F', dash: true }] : [])
+    const color = blockColor(scene, block.id)
     graphs = <>
-      <Graph title={`Velocity (${axis}), m/s`} t={t} duration={run.duration} values={v} />
-      <Graph title={`Displacement (${axis}), m`} t={t} duration={run.duration} values={x} />
-      {flying && <Graph title="Vertical velocity (up +), m/s" t={t} duration={run.duration} values={samples.map(s => s.vy)} />}
-      <Graph t={t} duration={run.duration} values={energy.K} extra={[{ values: energy.U, color: COLORS.a }, { values: energy.E, color: '#A9C7F5' }]}
+      <Graph color={color} extra={ghosted(before?.v)} title={`Velocity (${axis}), m/s`} t={t} duration={duration} values={v} />
+      <Graph color={color} extra={ghosted(before?.x)} title={`Displacement (${axis}), m`} t={t} duration={duration} values={x} />
+      {flying && <Graph title="Vertical velocity (up +), m/s" t={t} duration={duration} values={samples.map(s => s.vy)} />}
+      <Graph t={t} duration={duration} values={energy.K} extra={[{ values: energy.U, color: COLORS.a }, { values: energy.E, color: '#A9C7F5' }]}
         title={<>Energy, J: <span style={{ color: COLORS.v }}>K</span> <span style={{ color: COLORS.a }}>U</span> <span style={{ color: '#A9C7F5' }}>K+U</span></>} />
     </>
   }
+
+  const equations = () => {
+    const at = (from: Scene, of: typeof run) => Equations({
+      scene: from, ids: group, senses, hl, setHl, impacts: of.impacts.filter(hit => t === 0 || hit.t <= t),
+      poses: Object.fromEntries(from.blocks.map(b => [b.id, of.samples[b.id][sampleIndex(of.samples[b.id], t)]])),
+    })
+    const now = at(scene, run)
+    return compare ? maskTree(now, at(compare.start, compare.startRun), at(compare.probe, compare.probeRun)) : now
+  }
+  const bodyEquations = (b: Rigid) => {
+    const at = (from: Scene, of: typeof brun) => {
+      const body = from.bodies!.find(o => o.id === b.id)!
+      const list = of.samples[b.id]
+      return RigidEquations({ scene: from, b: body, s: list[sampleIndex(list, t)], kicks: of.kicks.filter(hit => t === 0 || hit.t <= t), hl, setHl })
+    }
+    const now = at(scene, brun)
+    return compare ? maskTree(now, at(compare.start, compare.startBodies), at(compare.probe, compare.probeBodies)) : now
+  }
+  /** props that let an input be marked as a variable */
+  const variable = (key: string, now: number, symbol: string) => ({
+    symbol,
+    on: !!scene.vars && key in scene.vars,
+    toggle: () => {
+      lastEdit.current = 0
+      edit(s => {
+        const vars = { ...s.vars }
+        if (key in vars) delete vars[key]
+        else vars[key] = now
+        return { ...s, vars: Object.keys(vars).length ? vars : undefined }
+      })
+    },
+  })
 
   // how a block's initial velocity and given acceleration are measured
   const resting = block && (block.surf || block.on)
@@ -436,7 +575,7 @@ export default function App() {
     : tying.over ? 'Now click the second block.' : 'Click a pulley to pass over it, or the second block.')
 
   return (
-    <main>
+    <main data-vars={compare ? '' : undefined}>
       <header>
         <b>Axion</b>
         <ModuleSelect />
@@ -447,6 +586,10 @@ export default function App() {
           e <input type="number" min={0} max={1} step={0.1} value={scene.e}
             onChange={ev => { const e = ev.target.valueAsNumber; if (e >= 0 && e <= 1) edit(s => ({ ...s, e })) }} />
         </label>
+        <button aria-pressed={!!scene.numbered} title="Name blocks 1, 2, 3 or A, B, C" onClick={() => { lastEdit.current = 0; edit(s => ({ ...s, numbered: s.numbered ? undefined : true })) }}>
+          {scene.numbered ? 'Names 1 2' : 'Names A B'}
+        </button>
+        <GraphsToggle />
         <span />
         <button onClick={undo} disabled={!past.length} title="Ctrl+Z">Undo</button>
         <button onClick={redo} disabled={!future.length} title="Ctrl+Y">Redo</button>
@@ -481,13 +624,15 @@ export default function App() {
       </nav>
       <div className="stage">
         <Canvas scene={scene} poses={poses} selected={selected} group={group} ghost={ghost} svgRef={svg} hl={hl}
-          onBlockDown={blockDown} onSurfaceDown={surfaceDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
+          bposes={bposes} onBodyDown={bodyDown} onBlockDown={blockDown} onSurfaceDown={surfaceDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
           onStringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
           onSpringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
           onEmptyDown={emptyDown} view={view} impacts={run.impacts} t={t} />
         <Trail off={playing || !!ghost} />
+        <SelectTag label={rigid ? bodyName(scene, rigid.id) : block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}`.trim() : surface ? 'Surface' : pulley ? 'Pulley' : spring ? 'Spring' : link ? 'String' : null} />
         <p className="notice" role="status">
-          {hint || message || (run.conflict ? 'The given accelerations contradict the strings or contacts.' : '')}
+          {hint || message || (run.conflict ? 'The given accelerations contradict the strings or contacts.'
+            : scene.time && scene.blocks.length > 0 && run.duration < scene.time - 0.1 ? `Ends at ${run.duration.toFixed(1)} s: the blocks leave the scene or reach a pulley.` : '')}
         </p>
         <ul className="legend" aria-label="Legend">
           <li><i style={{ borderColor: COLORS.force }} />Weight, N, f, T, R</li>
@@ -496,18 +641,85 @@ export default function App() {
               {symbolOf(scene, b.id, { kind: 'applied', key: f.id }).join('')} applied
             </li>
           )))}
+          {(scene.bodies ?? []).flatMap(b => b.forces.map(f => (
+            <li key={f.id}><i style={{ borderColor: appliedColor(scene, f.id) }} />
+              {f.kind === 'torque' ? (f.at === null ? 'τ' : 'L') : symbolOf(scene, b.id, { kind: 'applied', key: f.id }).join('')} applied
+            </li>
+          )))}
           {scene.blocks.some(b => b.accel !== null) && <li><i style={{ borderColor: COLORS.drive }} />Force required</li>}
           <li><i style={{ borderColor: COLORS.v }} />Velocity</li>
           <li><i style={{ borderColor: COLORS.a, borderTopStyle: 'dashed' }} />Acceleration</li>
         </ul>
-        {(block || surface || pulley || link || spring) && (
+        {(block || rigid || surface || pulley || link || spring) && (
           <aside className="props" key={selected}>
-            <h2>{block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}` : surface ? 'Surface' : pulley ? 'Pulley' : spring ? 'Spring' : 'String'}</h2>
+            <h2>{rigid ? bodyName(scene, rigid.id) : block ? `Block ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}` : surface ? 'Surface' : pulley ? 'Pulley' : spring ? 'Spring' : 'String'}</h2>
+            {rigid && (() => {
+              const round = isRound(rigid), resting = !!rigid.surf
+              const hinge = rigid.hinge !== null
+              const key = (f: (typeof rigid.forces)[number]) => symbolOf(scene, rigid.id, { kind: 'applied', key: f.id })
+              return <>
+                <label className="kind">
+                  <span>shape</span>
+                  <select value={rigid.shape} onChange={e => {
+                    const shape = e.target.value as Shape
+                    patchBody(rigid.id, shape === 'rod' ? { shape, size: 2, hinge: null } : rigid.shape === 'rod' ? { shape, size: 0.5, hinge: null } : { shape })
+                  }}>
+                    <option value="disc">Disc, I = ½mR²</option>
+                    <option value="ring">Ring, I = mR²</option>
+                    <option value="sphere">Solid sphere, I = ⅖mR²</option>
+                    <option value="rod">Rod, I = mL²/12</option>
+                  </select>
+                </label>
+                <Field label="mass" unit="kg" min={0.1} max={100} step={0.5} variable={variable(`${rigid.id}.mass`, rigid.mass, 'm')} value={rigid.mass} onChange={mass => patchBody(rigid.id, { mass })} />
+                <Field label={round ? 'radius R' : 'length L'} unit="m" min={round ? 0.2 : 0.5} max={round ? 1.5 : 6} step={0.1} value={rigid.size} onChange={size => patchBody(rigid.id, { size })} />
+                {(round || resting) && <>
+                  <Field label={<>μ<sub>s</sub></>} variable={variable(`${rigid.id}.mus`, rigid.mus, 'μ_s')} disabled={scene.smooth} min={0} max={2} step={0.05} value={rigid.mus} onChange={mus => patchBody(rigid.id, { mus, muk: Math.min(mus, rigid.muk) })} />
+                  <Field label={<>μ<sub>k</sub></>} variable={variable(`${rigid.id}.muk`, rigid.muk, 'μ_k')} disabled={scene.smooth} min={0} max={2} step={0.05} value={rigid.muk} onChange={muk => patchBody(rigid.id, { muk, mus: Math.max(muk, rigid.mus) })} />
+                </>}
+                {!round && !resting && <>
+                  <label className="check">
+                    <input type="checkbox" checked={hinge} onChange={e => patchBody(rigid.id, { hinge: e.target.checked ? -rigid.size / 2 : null })} />
+                    <span>Hinged</span>
+                  </label>
+                  {hinge && <Field label="hinge at" unit="m" min={-rigid.size / 2} max={rigid.size / 2} step={0.1} value={rigid.hinge!} onChange={h => patchBody(rigid.id, { hinge: h })} />}
+                </>}
+                <h3>Motion</h3>
+                {!(hinge && !resting) && <Field label="initial v" unit="m/s" min={-30} max={30} step={0.5} value={rigid.v0} onChange={v0 => patchBody(rigid.id, { v0 })} />}
+                {!resting && !hinge && <Field label="initial v↑" unit="m/s" min={-30} max={30} step={0.5} value={rigid.vy0} onChange={vy0 => patchBody(rigid.id, { vy0 })} />}
+                {!(resting && !round) && <Field label="initial ω" unit="rad/s" min={-100} max={100} step={0.5} value={rigid.w0} onChange={w0 => patchBody(rigid.id, { w0 })} />}
+                {(round || !resting) && <Field label={round ? 'mark angle' : 'angle'} unit="°" min={-360} max={360} step={5} value={rigid.phi} onChange={phi => patchBody(rigid.id, { phi })} />}
+                <p>Counter-clockwise is positive. A rolling disc moving right turns clockwise, so ω is negative.</p>
+                {rigid.forces.map(f => {
+                  const set = (p: Partial<typeof f>) => patchBody(rigid.id, { forces: rigid.forces.map(x => (x.id === f.id ? { ...x, ...p } : x)) })
+                  const torque = f.kind === 'torque'
+                  const name = torque ? (f.at === null ? 'τ' : 'L') + key(f)[1] : key(f).join('')
+                  return (
+                    <fieldset key={f.id}>
+                      <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBody(rigid.id, { forces: rigid.forces.filter(x => x.id !== f.id) })}>×</button></legend>
+                      <label className="kind">
+                        <span>type</span>
+                        <select value={f.at === null ? 'steady' : 'impulse'} onChange={e => set({ at: e.target.value === 'steady' ? null : 0.5 })}>
+                          <option value="steady">Steady</option>
+                          <option value="impulse">Instantaneous</option>
+                        </select>
+                      </label>
+                      <Field label="size" variable={variable(`${f.id}.mag`, f.mag, torque ? 'τ' : key(f).join('_').replace(/_$/, ''))} unit={torque ? (f.at === null ? 'N·m' : 'N·m·s') : f.at === null ? 'N' : 'N·s'} min={torque ? -1000 : 0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
+                      {f.at !== null && <Field label="at time" unit="s" min={0} max={9} step={0.1} value={f.at} onChange={at => set({ at })} />}
+                      {!torque && <Field label="angle" unit="°" min={-180} max={180} step={5} value={f.angle} onChange={angle => set({ angle })} />}
+                      {!torque && <Field label={round ? 'height' : 'along rod'} unit="m" min={-6} max={6} step={0.05} value={f.d} onChange={d => set({ d })} />}
+                    </fieldset>
+                  )
+                })}
+                <button onClick={() => { lastEdit.current = 0; patchBody(rigid.id, { forces: [...rigid.forces, { id: uid(), kind: 'force', mag: 5, angle: 0, at: null, d: rigid.shape === 'rod' ? rigid.size / 2 : rigid.size }] }) }}>Add force</button>
+                <button onClick={() => { lastEdit.current = 0; patchBody(rigid.id, { forces: [...rigid.forces, { id: uid(), kind: 'torque', mag: 2, angle: 0, at: null, d: 0 }] }) }}>Add torque</button>
+                <p>Its own system: not tied to blocks, strings or springs. Height is measured from the centre along the surface normal (R is the top), and a rod's offset along the rod. A rod on a surface slides without turning.</p>
+              </>
+            })()}
             {block && <>
-              <Field label="mass" unit="kg" min={0.1} max={100} step={0.5} value={block.mass} onChange={mass => patchBlock(block.id, { mass })} />
+              <Field label="mass" unit="kg" min={0.1} max={100} step={0.5} variable={variable(`${block.id}.mass`, block.mass, massSymbol(scene, block.id))} value={block.mass} onChange={mass => patchBlock(block.id, { mass })} />
               <Field label="width" unit="m" min={0.4} max={5} step={0.2} value={block.w} onChange={w => patchBlock(block.id, { w })} />
-              <Field label={<>μ<sub>s</sub></>} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.mus} onChange={mus => patchBlock(block.id, { mus, muk: Math.min(mus, block.muk) })} />
-              <Field label={<>μ<sub>k</sub></>} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.muk} onChange={muk => patchBlock(block.id, { muk, mus: Math.max(muk, block.mus) })} />
+              <Field label={<>μ<sub>s</sub></>} variable={variable(`${block.id}.mus`, block.mus, 'μ_s')} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.mus} onChange={mus => patchBlock(block.id, { mus, muk: Math.min(mus, block.muk) })} />
+              <Field label={<>μ<sub>k</sub></>} variable={variable(`${block.id}.muk`, block.muk, 'μ_k')} disabled={scene.smooth} min={0} max={2} step={0.05} value={block.muk} onChange={muk => patchBlock(block.id, { muk, mus: Math.max(muk, block.mus) })} />
               <h3>Motion ({alongName})</h3>
               {hanging
                 ? <Field label="initial v" unit="m/s" min={-30} max={30} step={0.5} value={block.vy0} onChange={vy0 => patchBlock(block.id, { vy0 })} />
@@ -531,7 +743,7 @@ export default function App() {
                         <option value="impulse">Instantaneous</option>
                       </select>
                     </label>
-                    <Field label="size" unit={f.at === null ? 'N' : 'N·s'} min={0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
+                    <Field label="size" variable={variable(`${f.id}.mag`, f.mag, symbolOf(scene, block.id, { kind: 'applied', key: f.id }).join('_').replace(/_$/, ''))} unit={f.at === null ? 'N' : 'N·s'} min={0} max={1000} step={0.5} value={f.mag} onChange={mag => set({ mag })} />
                     {f.at !== null && <Field label="at time" unit="s" min={0} max={9} step={0.1} value={f.at} onChange={at => set({ at })} />}
                     <Field label="angle" unit="°" min={-180} max={180} step={5} value={f.angle} onChange={angle => set({ angle })} />
                   </fieldset>
@@ -577,18 +789,26 @@ export default function App() {
         )}
       </div>
       <div className="transport">
-        <button className="play" onClick={toggle} disabled={!scene.blocks.length}>{playing ? '❚❚ Pause' : '▶ Play'}</button>
+        <button className="play" onClick={toggle} disabled={!scene.blocks.length && !scene.bodies?.length}>{playing ? '❚❚ Pause' : '▶ Play'}</button>
         <button onClick={rewind}>Reset</button>
-        <input type="range" aria-label="Time" min={0} max={run.duration} step={0.01} value={t} onChange={e => { setPlaying(false); setT(+e.target.value) }} />
+        <input type="range" aria-label="Time" min={0} max={duration} step={0.01} value={t} onChange={e => { setPlaying(false); setT(+e.target.value) }} />
         <output>{t.toFixed(2)} s</output>
+        <Pace {...pace} />
+        <select aria-label="Run length" title="How long to simulate" value={scene.time ?? ''}
+          onChange={e => { const time = +e.target.value; edit(s => ({ ...s, time: time || undefined })) }}>
+          <option value="">Auto length</option>
+          {[10, 20, 30, 60].map(s => <option key={s} value={s}>{s} s</option>)}
+        </select>
       </div>
       <div className="graphs">{graphs}</div>
       <div className="equations">
         <h2>Equations</h2>
-        {block
-          ? <Equations scene={scene} ids={group} poses={poses} senses={senses} hl={hl} setHl={setHl}
-              impacts={run.impacts.filter(hit => t === 0 || hit.t <= t)} />
-          : <section><p>Select a block to see its equations.</p></section>}
+        {compare && <section className="varnote"><p>Some values are variables. <b>×1.50</b> means 1.5 times the starting value; the dashed graph line is the start. <b>?</b> means it started at zero, so there is no ratio.</p></section>}
+        {rigid
+          ? bodyEquations(rigid)
+          : block
+            ? equations()
+            : <section><p>Select a block or a rotating body to see its equations.</p></section>}
       </div>
     </main>
   )

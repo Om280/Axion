@@ -110,8 +110,175 @@ main.builder .transport { grid-row: 3; }
 main.builder .graphs { grid-row: 4; }
 nav path { vector-effect: non-scaling-stroke; }
 /* narrow laptops: the builders' header must fit without scrolling sideways */
-@media (max-width: 1200px) {
+@media (max-width: 1360px) {
   header { gap: 6px; padding-left: 8px; padding-right: 8px; }
   header select { max-width: 150px; }
   header button { padding-left: 8px; padding-right: 8px; }
 }
+
+/* variables */
+button.var { min-width: 22px; height: 22px; padding: 0 4px; white-space: nowrap; font: italic 14px 'STIX Two Text', serif; color: var(--mute); }
+button.var[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: var(--bg); }
+button.var[aria-pressed="true"]:hover { background: #BDD4F7; }
+.props { width: 232px; }
+.props label.varies { grid-template-columns: 1fr 68px 30px auto; }
+label.varies.on > span { color: var(--blue); }
+label.slide { grid-template-columns: 1fr auto auto; }
+label.slide input { grid-column: 1 / -1; }
+label.slide output { margin: 0; }
+.varnote p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--mute); }
+.varnote b { color: var(--blue); font-family: var(--mono); font-weight: 400; }
+.ghost-curve { stroke: #8A877F; stroke-dasharray: 5 4; }
+[data-vars] figure b, [data-vars] figure text, [data-vars] figure small { visibility: hidden; }
+
+/* block colours */
+.tinted .block { stroke: currentColor; fill: color-mix(in srgb, currentColor 18%, #23252B); }
+.tinted .block.on { stroke: var(--blue); stroke-width: 3; }
+.canvas .tinted text.name { fill: currentColor; }
+
+/* graphs hidden: the stage takes the room */
+html.nographs main, html.nographs main.lab, html.nographs main.builder { grid-template-rows: 52px minmax(0, 1fr) 48px 0; }
+html.nographs main.lab.still, html.nographs main.builder.still { grid-template-rows: 52px minmax(0, 1fr) 0 0; }
+html.nographs .graphs { display: none; }
+
+/* finish */
+body { -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+header, nav, .controls, .transport, .graphs { background: #1A1C1F; }
+header { white-space: nowrap; }
+header b { display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; letter-spacing: .22em; text-transform: uppercase; }
+header b::before { content: ''; width: 11px; height: 11px; border: 1.5px solid var(--blue); background: linear-gradient(var(--blue), var(--blue)) center / 3px 3px no-repeat; transform: rotate(45deg); }
+header button, header select, header .modules, .transport button, .transport select { height: 30px; font-size: 13px; border-radius: 2px; }
+header button, .transport button { padding-top: 0; padding-bottom: 0; white-space: nowrap; }
+.transport select { font-family: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); padding: 0 6px; }
+button, header select, .modules, label input, label.pick select, label.kind select { border-radius: 2px; }
+button[aria-pressed="true"] { background: #252B36; }
+button.play[aria-pressed], button.play { background: var(--blue); }
+nav button { color: var(--mute); border-radius: 0; }
+nav button:hover:not(:disabled) { color: var(--ink); }
+.props { border-radius: 2px; border-top: 2px solid var(--blue); box-shadow: 0 8px 24px #0006; }
+.notice { border-radius: 2px; }
+h2, .equations h2 { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--mute); }
+.equations h2 { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.equations h3 { font-size: 11px; font-weight: 500; letter-spacing: .06em; margin-bottom: 8px; }
+.equations section { padding: 16px 24px; }
+figcaption { letter-spacing: .02em; }
+input[type="range"] { appearance: none; height: 18px; margin: 0; background: transparent; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: #3A3E46; }
+input[type="range"]::-webkit-slider-thumb { appearance: none; width: 8px; height: 16px; margin-top: -7px; border: 0; border-radius: 1px; background: var(--blue); }
+input[type="range"]::-moz-range-track { height: 2px; background: #3A3E46; }
+input[type="range"]::-moz-range-thumb { width: 8px; height: 16px; border: 0; border-radius: 1px; background: var(--blue); }
+.transport input[type="range"] { min-width: 60px; padding: 0; border: 0; }
+
+@media (max-width: 1360px) {
+  header b { letter-spacing: .12em; gap: 7px; }
+  header button, header select { font-size: 12px; }
+  .transport { gap: 8px; padding: 0 8px; }
+  button.play { min-width: 84px; }
+}
+@media (max-width: 1360px) {
+  header { gap: 4px; padding: 0 6px; }
+  header b { font-size: 12px; letter-spacing: .06em; gap: 6px; }
+  header button { padding-left: 6px; padding-right: 6px; }
+  header select, header .modules { max-width: 118px; padding-left: 4px; padding-right: 2px; }
+  header .restitution input { width: 40px; }
+}
+/* two earlier .notice rules set both top and bottom, which stretched it into a tall box */
+.notice { top: 8px; bottom: auto; }
+main.builder .notice { top: auto; bottom: 8px; }
+.notice:empty { visibility: hidden; }
+
+/* selection tag */
+.selbox { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; border: 1px solid var(--blue);
+  background: color-mix(in srgb, var(--blue) 6%, transparent); }
+.selbox[hidden] { display: none; }
+.selbox span { position: absolute; left: -1px; bottom: 100%; white-space: nowrap; background: var(--blue); color: var(--bg);
+  font: 600 11px 'IBM Plex Sans', sans-serif; letter-spacing: .02em; padding: 2px 8px; }
+.selbox.low span { bottom: auto; top: 100%; }
+.selbox::before, .selbox::after { content: ''; position: absolute; width: 5px; height: 5px; background: var(--blue); }
+.selbox::before { right: -3px; bottom: -3px; }
+.selbox::after { right: -3px; top: -3px; }
+
+/* the same faint grid under every section (Mechanics draws its own, the circuit has snap dots) */
+main.lab .stage, main.builder .stage { background-image: linear-gradient(#ffffff12 1px, transparent 1px), linear-gradient(90deg, #ffffff12 1px, transparent 1px);
+  background-size: 32px 32px; background-position: -1px -1px; }
+main.builder .stage:has(.dotted) { background-image: none; }
+
+/* typical questions */
+.asks { margin: 14px 0 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.asks h3 { margin: 0 0 4px; font-size: 11px; font-weight: 500; letter-spacing: .06em; color: var(--mute); }
+.asks button { text-align: left; font-size: 12px; padding: 5px 8px; }
+.asks p { margin: 4px 0 0; }
+
+/* logo */
+header b::before { width: 22px; height: 22px; border: 0; transform: none; background: url(/favicon.svg) center / contain no-repeat; }
+
+/* ---- tablets and phones: one scrolling column ---- */
+@media (max-width: 900px) {
+  main, main.lab, main.builder, main.lab.still, main.builder.still { display: flex; flex-direction: column; height: auto; min-height: 100dvh; }
+  header { flex: none; height: 52px; overflow-x: auto; scrollbar-width: none; }
+  header::-webkit-scrollbar { display: none; }
+  header > * { flex: none; }
+  nav { flex: none; display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 0; }
+  nav button { flex: 0 0 64px; height: 58px; touch-action: pan-x; }
+  .stage, main.lab .stage { flex: none; height: clamp(300px, 64vw, 640px); }
+  .transport, main.lab .transport, main.builder .transport { flex: none; flex-wrap: wrap; height: auto; min-height: 48px; padding: 8px 12px; gap: 8px; }
+  .transport input[type="range"] { order: 9; flex: 1 0 100%; }
+  .graphs, main.lab .graphs, main.builder .graphs { flex: none; height: 200px; overflow-x: auto; }
+  figure { flex: 0 0 min(300px, 78vw); }
+  .controls { flex: none; border-right: 0; border-top: 1px solid var(--line); padding: 12px 16px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 24px; align-content: start; overflow: visible; }
+  .controls > .scope, .controls > .asks { grid-column: 1 / -1; }
+  .equations, main.lab aside.equations { flex: none; overflow: visible; border-left: 0; border-top: 1px solid var(--line); }
+  .equations h2 { position: static; }
+  html.nographs .graphs { display: none; }
+  /* the inspector becomes a sheet at the bottom of the screen */
+  .props { position: fixed; left: 0; right: 0; bottom: 0; top: auto; width: auto; max-height: 46dvh; z-index: 20; border-width: 2px 0 0; border-radius: 0;
+    border-top-color: var(--blue); box-shadow: 0 -8px 24px #0008; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .notice { max-width: calc(100% - 24px); }
+}
+@media (max-width: 520px) {
+  body { font-size: 15px; }
+  header b { letter-spacing: .1em; }
+  .legend { display: none; }
+  figure { flex-basis: 82vw; }
+  .equations section { padding: 14px 16px; }
+}
+@media (pointer: coarse) {
+  button, header select, .modules, .transport select, label select { min-height: 40px; }
+  nav button { min-height: 58px; }
+  input[type="range"] { height: 30px; }
+  input[type="range"]::-webkit-slider-thumb { width: 14px; height: 26px; margin-top: -12px; }
+  input[type="range"]::-moz-range-thumb { width: 14px; height: 26px; }
+  .handle { stroke-width: 4; }
+  .selbox span { font-size: 12px; padding: 3px 9px; }
+}
+@media (max-width: 900px) {
+  /* experiments: the drawing stays in view while the sliders scroll beneath it */
+  main.lab > * { order: 1; }
+  main.lab > header { order: 0; }
+  main.lab > .controls { order: 3; }
+  main.lab .stage { position: sticky; top: 0; z-index: 5; background-color: var(--bg); border-bottom: 1px solid var(--line); }
+}
+@media (max-width: 900px) {
+  main.lab > .controls { order: 2; }
+  main.lab > .graphs { order: 3; }
+  main.lab > .equations { order: 4; }
+}
+
+/* fields builder */
+.props details { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 6px; }
+.props summary { cursor: pointer; font-size: 12px; color: var(--mute); }
+.props details > button { margin: 8px 6px 0 0; }
+.fb-key { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.fb-key button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; font-size: 12px; border-radius: 2px; }
+.fb-key i { flex: none; width: 10px; height: 10px; }
+
+/* wordmark: AXION, with the A's right leg shared with the X */
+header b { display: block; flex: none; width: 80px; height: 24px; font-size: 0; letter-spacing: 0; background: url(/logo.svg) left center / contain no-repeat; }
+header b::before { content: none; }
+@media (max-width: 520px) { header b { width: 66px; height: 20px; } }
+
+/* experiment selection */
+.grab:hover { stroke: var(--blue); stroke-width: 3; }
+
+/* mechanics rotation */
+.canvas text.name { pointer-events: none; }

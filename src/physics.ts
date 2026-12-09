@@ -4,11 +4,20 @@
 export const G = 9.8
 /** BW is the default block width */
 export const BW = 0.8, BH = 0.6, PULLEY_R = 0.45
-const DT = 1 / 240
+export const DT = 1 / 240
 const MAX_T = 10
 const REST = 1e-6
 const ITERATIONS = 200
 
+export type Shape = 'disc' | 'ring' | 'sphere' | 'rod'
+/** a steady force or impulse at an offset d from the centre (metres: along the surface normal for a round body, along the rod for a rod), or a couple; torque is counter-clockwise positive */
+export type RForce = { id: string; kind: 'force' | 'torque'; mag: number; angle: number; at: number | null; d: number }
+/** size is the radius, or a rod's length; the body starts on surf at s, else at (x, y); hinge is where a rod is pinned, measured from its centre along it */
+export type Rigid = {
+  id: string; shape: Shape; mass: number; size: number; mus: number; muk: number
+  v0: number; vy0: number; w0: number; phi: number
+  surf: string | null; s: number; x: number; y: number; hinge: number | null; forces: RForce[]
+}
 export type Surface = { id: string; x: number; y: number; len: number; angle: number }
 /** angle is measured from the surface the block starts on (horizontal if it starts in the air) */
 /** at === null is a steady force in newtons; otherwise an impulse in N·s delivered at that time */
@@ -44,7 +53,15 @@ export type Scene = {
   smooth: boolean
   /** coefficient of restitution between blocks */
   e: number
+  /** seconds to simulate; absent means up to 10, ending when the motion does */
+  time?: number
+  /** label blocks 1, 2, 3 instead of A, B, C */
+  numbered?: boolean
+  /** quantities treated as unknown ("<id>.mass", ".mus", ".muk", ".mag"), with the value each had when marked */
+  vars?: Record<string, number>
   surfaces: Surface[]; blocks: Block[]; pulleys: Pulley[]; strings: Link[]; springs: Spring[]
+  /** rotating bodies: each its own system, not tied to blocks, strings or springs (see rigid.ts) */
+  bodies?: Rigid[]
 }
 
 export type Kind = 'gravity' | 'applied' | 'normal' | 'friction' | 'tension' | 'contact' | 'drive' | 'spring'
@@ -323,7 +340,7 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
 }
 
 /** another surface (or the ground) that carries on from the end point p */
-function junction(scene: Scene, from: Surface, p: Vec, vx: number) {
+export function junction(scene: Scene, from: Surface, p: Vec, vx: number) {
   for (const s of scene.surfaces) {
     if (s.id === from.id) continue
     for (const d of [0, s.len]) {
@@ -432,7 +449,9 @@ function bounds(scene: Scene) {
     ...scene.pulleys.map(p => p.x),
     ...scene.springs.filter(k => k.b === null).map(k => k.x),
   ]
-  return { lo: Math.min(-4, ...xs.map(x => x - 4)), hi: Math.max(16, ...xs.map(x => x + 4)) }
+  // a longer run is followed further
+  const far = (scene.time ?? MAX_T) / MAX_T
+  return { lo: Math.min(-4, ...xs.map(x => x - 4)) * far, hi: Math.max(16, ...xs.map(x => x + 4)) * far }
 }
 
 type Bodies = ReturnType<typeof solve>
@@ -499,7 +518,8 @@ export function simulate(scene: Scene): Run {
   const impacts: Impact[] = []
   const latest = Math.max(0, ...scene.blocks.flatMap(b => b.forces.map(f => f.at ?? 0)))
   let last = 0
-  for (let i = 0; i <= MAX_T / DT; i++) {
+  const longest = scene.time ?? MAX_T
+  for (let i = 0; i <= longest / DT; i++) {
     const live = states.filter(s => !s.done)
     if (!live.length) break
     // a block whose support has left the run is on its own
@@ -554,7 +574,10 @@ export function simulate(scene: Scene): Run {
   }
   const samples = Object.fromEntries(states.map(s => [s.b.id, s.out]))
   // impulses still to come keep the run going
-  return { samples, duration: Math.min(MAX_T, Math.max(2, last + 0.25, latest + 1)), conflict, impacts, wheelEnergy }
+  // a chosen run length cannot outlast the blocks: stop where the last sample is
+  const ran = Math.max(0, ...states.map(s => s.out.length - 1)) * DT
+  const duration = scene.time ? Math.min(scene.time, ran) : Math.min(MAX_T, Math.max(2, last + 0.25, latest + 1))
+  return { samples, duration, conflict, impacts, wheelEnergy }
 }
 
 export const sampleIndex = (r: unknown[], t: number) => Math.min(r.length - 1, Math.round(t / DT))

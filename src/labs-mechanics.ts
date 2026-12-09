@@ -206,7 +206,7 @@ export const fluids: Lab = {
         { k: 'line', x1: 40, y1: floor, x2: 780, y2: floor, c: MUTE },
         { k: 'path', c: FIELD, w: 3, pts: Array.from({ length: 41 }, (_, i) => { const u = (e.fall * i) / 40; return [wall + e.v * u * S, y(e.h - (G * u * u) / 2)] }) },
         { k: 'arrow', x1: wall, y1: y(e.h), x2: wall + e.v * 10, y2: y(e.h), c: VEL, label: 'v' },
-        { k: 'circle', x: wall, y: y(e.h), r: 7, fill: BLUE, drag: (_, py) => ({ h: clamp((floor - py) / S, 0.05, p.H - 0.05) }) },
+        { k: 'circle', x: wall, y: y(e.h), r: 7, fill: BLUE, name: 'Hole', drag: (_, py) => ({ h: clamp((floor - py) / S, 0.05, p.H - 0.05) }) },
         { k: 'text', x: 180, y: y(p.H) - 8, s: `H = ${fmt(p.H)} m`, c: MUTE },
         { k: 'text', x: wall + (e.range * S) / 2, y: floor + 28, s: `R = ${fmt(e.range)} m`, c: MUTE },
       ],

@@ -5,6 +5,7 @@ import BenchBuilder from './BenchBuilder.tsx'
 import CircuitBuilder from './CircuitBuilder.tsx'
 import FieldsBuilder from './FieldsBuilder.tsx'
 import LabPage from './Lab.tsx'
+import { QUESTIONS } from './pyq.ts'
 import { route } from './modules.ts'
 import './style.css'
 
@@ -23,7 +24,7 @@ function Root() {
   }
   // the first experiment of a section keeps the section's own storage key, so earlier saved values still load
   const key = experiment === module.experiments[0] ? module.id : `${module.id}-${experiment.id}`
-  return <LabPage key={key} store={key} module={module} title={experiment.title} lab={experiment.lab!} />
+  return <LabPage key={key} store={key} module={module} title={experiment.title} lab={experiment.lab!} questions={QUESTIONS[`${module.id}/${experiment.id}`]} />
 }
 
 createRoot(document.getElementById('root')!).render(<Root />)

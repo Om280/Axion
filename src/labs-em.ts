@@ -43,13 +43,13 @@ export const electrostatics: Lab = {
     for (const i of [1, 2, 3]) {
       const q = p[`q${i}`]
       const x = p[`x${i}`], y = p[`y${i}`]
-      shapes.push({ k: 'circle', x, y, r: 16, fill: q > 0 ? '#6B3A30' : q < 0 ? '#2C4470' : '#2A2D33', drag: (a, b) => ({ [`x${i}`]: a, [`y${i}`]: b }) })
+      shapes.push({ k: 'circle', x, y, r: 16, fill: q > 0 ? '#6B3A30' : q < 0 ? '#2C4470' : '#2A2D33', name: `Charge ${i}`, drag: (a, b) => ({ [`x${i}`]: a, [`y${i}`]: b }) })
       shapes.push({ k: 'text', x, y: y + 34, s: `q${'₁₂₃'[i - 1]} = ${fmt(q)}`, c: MUTE })
     }
     const f = field(p, p.xp, p.yp)
     const len = f.E ? clamp(Math.log10(f.E) * 14, 20, 80) / f.E : 0
     shapes.push({ k: 'arrow', x1: p.xp, y1: p.yp, x2: p.xp + f.Ex * len, y2: p.yp - f.Ey * len, c: ACC, w: 2.5, label: 'E' })
-    shapes.push({ k: 'circle', x: p.xp, y: p.yp, r: 8, fill: INK, drag: (a, b) => ({ xp: a, yp: b }) })
+    shapes.push({ k: 'circle', x: p.xp, y: p.yp, r: 8, fill: INK, name: 'Test point', drag: (a, b) => ({ xp: a, yp: b }) })
     shapes.push({ k: 'text', x: p.xp - 18, y: p.yp - 10, s: 'P' })
     const on1 = field(p, p.x1, p.y1, 1)
     return {
@@ -312,7 +312,7 @@ export const rayOptics: Lab = {
         ...ray({ x: 400, y: tip.y }, FIELD),
         ...ray({ x: 400, y: 250 }, ACC),
         { k: 'arrow', x1: tip.x, y1: 250, x2: tip.x, y2: tip.y, c: INK, w: 3 },
-        { k: 'circle', x: tip.x, y: tip.y, r: 7, fill: INK, drag: (x, y) => ({ d: Math.round((400 - x) / S), h: Math.round((250 - y) / S) }) },
+        { k: 'circle', x: tip.x, y: tip.y, r: 7, fill: INK, name: 'Object tip', drag: (x, y) => ({ d: Math.round((400 - x) / S), h: Math.round((250 - y) / S) }) },
         ...(I ? [{ k: 'arrow', x1: I.x, y1: 250, x2: I.x, y2: I.y, c: VEL, w: 3, dash: !o.real } as Shape] : []),
       ],
       equations: [

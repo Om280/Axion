@@ -74,3 +74,11 @@ test('gates', () => {
   const table = (name: string) => [[0, 0], [0, 1], [1, 0], [1, 1]].map(([a, b]) => GATES.find(g => g[0] === name)![1](a, b)).join('')
   assert.deepEqual(['AND', 'OR', 'NAND', 'NOR', 'XOR'].map(table), ['0001', '0111', '1110', '1000', '0110'])
 })
+
+test('conduction draws without NaN when both faces are at the same temperature', async () => {
+  const { MODULES } = await import('./modules.ts')
+  const { defaults } = await import('./lab.ts')
+  const lab = MODULES.find(m => m.id === 'solids')!.experiments.find(e => e.id === 'conduction')!.lab!
+  const v = lab.view({ ...defaults(lab), Th: 20, Tc: 20 }, 0)
+  assert.ok(JSON.stringify(v).indexOf('null') < 0)
+})

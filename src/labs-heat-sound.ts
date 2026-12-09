@@ -307,7 +307,7 @@ export const dopplerLab: Lab = {
       if (r > 3 && r < 600) shapes.push(circle(X(START + p.vs * te), 250, r, 'none', FIELD))
     }
     shapes.push(circle(X(source), 250, 9, ACC, ACC), text(X(source), 232, 'source', ACC))
-    shapes.push({ k: 'circle', x: X(observer), y: 250, r: 11, fill: '#2A3445', c: BLUE, drag: x => ({ xo: clamp(x - 400 - p.vo * now, -380, 380) }) })
+    shapes.push({ k: 'circle', x: X(observer), y: 250, r: 11, fill: '#2A3445', c: BLUE, name: 'Observer', drag: x => ({ xo: clamp(x - 400 - p.vo * now, -380, 380) }) })
     shapes.push(text(X(observer), 280, 'observer (drag)', BLUE))
     shapes.push(text(400, 30, `heard: ${c.f.toFixed(1)} Hz (before the source passes)`))
     return {

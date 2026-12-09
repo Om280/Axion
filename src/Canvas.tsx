@@ -1,9 +1,10 @@
 import type { PointerEvent, Ref } from 'react'
 import {
   baseOf, BH, centreAt, falls, frameAngle, G, PULLEY_R, pointAt, rad, stringGeometry, worldForces,
-  type Block, type Impact, type Pulley, type Sample, type Scene, type Surface, type Vec,
+  type Block, type Impact, type Pulley, type Rigid, type Sample, type Scene, type Surface, type Vec,
 } from './physics.ts'
-import { appliedColor, blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
+import { isRound, offsetPoint, pivotOf, refAngle, startPose, type RSample } from './rigid.ts'
+import { appliedColor, blockColor, blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
 
 export const W = 960, H = 640
 const PPM = 80, OX = 40, OY = 540
@@ -41,7 +42,7 @@ function SurfaceShape({ s, selected, onDown }: { s: Surface; selected: boolean; 
   const r = 56, dir = s.angle >= 0 ? 1 : -1
   const t = rad(Math.abs(s.angle))
   return (
-    <g className="grab" onPointerDown={onDown}>
+    <g className="grab" data-sel={selected || undefined} onPointerDown={onDown}>
       {s.angle !== 0 && <>
         <path d={`M${low.x} ${low.y}L${high.x} ${high.y}V${low.y}Z`} fill="#1E2024" stroke="#5F5D58" />
         <path d={`M${low.x + dir * r} ${low.y}A${r} ${r} 0 0 ${dir > 0 ? 0 : 1} ${low.x + dir * r * Math.cos(t)} ${low.y - r * Math.sin(t)}`} fill="none" stroke="#9A978F" />
@@ -56,14 +57,14 @@ function SurfaceShape({ s, selected, onDown }: { s: Surface; selected: boolean; 
 function Wheel({ p, selected, onDown }: { p: Pulley; selected: boolean; onDown?: (e: PointerEvent) => void }) {
   const c = screen(p)
   return (
-    <g className="grab" onPointerDown={onDown}>
+    <g className="grab" data-sel={selected || undefined} onPointerDown={onDown}>
       <circle cx={c.x} cy={c.y} r={PULLEY_R * PPM} className={selected ? 'block on' : 'block'} />
       <circle cx={c.x} cy={c.y} r={4} fill="#EDEAE3" />
     </g>
   )
 }
 
-export type Ghost = { block?: Block; surface?: Surface; pulley?: Pulley }
+export type Ghost = { block?: Block; surface?: Surface; pulley?: Pulley; body?: Rigid }
 type Props = {
   scene: Scene
   poses: Record<string, Sample>
@@ -74,6 +75,9 @@ type Props = {
   svgRef: Ref<SVGSVGElement>
   hl: string | null
   onBlockDown: (e: PointerEvent, b: Block) => void
+  /** where each rotating body is now */
+  bposes: Record<string, RSample>
+  onBodyDown: (e: PointerEvent, b: Rigid) => void
   onSurfaceDown: (e: PointerEvent, s: Surface) => void
   onPulleyDown: (e: PointerEvent, p: Pulley) => void
   onStringDown: (e: PointerEvent, id: string) => void
@@ -84,6 +88,55 @@ type Props = {
   view: { x: number; y: number; w: number }
   impacts: Impact[]
   t: number
+}
+
+/** a curved arrow about a point: counter-clockwise when ccw */
+function Curl({ at, r, ccw, color, label, on }: { at: Vec; r: number; ccw: boolean; color: string; label: string; on?: boolean }) {
+  const [a1, a2] = [0.35, 2.4]
+  const pt = (a: number) => ({ x: at.x + r * Math.cos(a), y: at.y - r * Math.sin(a) })
+  const [from, to] = ccw ? [pt(a1), pt(a2)] : [pt(a2), pt(a1)]
+  // the head points along the motion at the end of the arc
+  const a = ccw ? a2 : a1, dir = ccw ? 1 : -1
+  const tx = -Math.sin(a) * dir, ty = -Math.cos(a) * dir
+  const m = pt((a1 + a2) / 2)
+  return (
+    <g className="arrow">
+      <path d={`M${from.x} ${from.y}A${r} ${r} 0 0 ${ccw ? 0 : 1} ${to.x} ${to.y}`} fill="none" stroke={color} strokeWidth={on ? 5 : 2} />
+      <path d={`M${to.x + tx * 9} ${to.y + ty * 9}L${to.x - ty * 5} ${to.y + tx * 5}L${to.x + ty * 5} ${to.y - tx * 5}Z`} fill={color} />
+      <text x={m.x} y={m.y - 8} fill={color} textAnchor="middle">{label}</text>
+    </g>
+  )
+}
+
+/** a disc, ring, sphere or rod, drawn at the pose p; a spoke shows its spin, a marker the point of contact */
+function BodyShape({ scene, b, p, selected, onDown }: { scene: Scene; b: Rigid; p: Pick<RSample, 'x' | 'y' | 'th' | 'contact'>; selected: boolean; onDown?: (e: PointerEvent) => void }) {
+  const c = screen(p)
+  const cls = selected ? 'block on' : 'block'
+  const pivot = pivotOf(scene, b)
+  const hinge = pivot && screen(pivot)
+  return (
+    <g className="grab" data-sel={selected || undefined} onPointerDown={onDown}>
+      {isRound(b) ? (() => {
+        const r = b.size * PPM
+        const rim = { x: c.x + r * Math.cos(p.th), y: c.y - r * Math.sin(p.th) }
+        return <>
+          <circle cx={c.x} cy={c.y} r={r} fill="transparent" />
+          <circle cx={c.x} cy={c.y} r={b.shape === 'ring' ? r - 2.5 : r} className={cls} style={b.shape === 'ring' ? { fill: 'none', strokeWidth: 5 } : undefined} />
+          <line x1={b.shape === 'disc' ? 2 * c.x - rim.x : c.x} y1={b.shape === 'disc' ? 2 * c.y - rim.y : c.y} x2={rim.x} y2={rim.y} stroke="#EDEAE3" strokeWidth={2} />
+          <circle cx={rim.x} cy={rim.y} r={3.5} fill="#EDEAE3" />
+          {b.shape === 'sphere' && <circle cx={c.x} cy={c.y} r={3} fill="#EDEAE3" />}
+        </>
+      })() : <>
+        <rect className={cls} x={c.x - (b.size / 2) * PPM} y={c.y - 6} width={b.size * PPM} height={12} transform={`rotate(${(-p.th * 180) / Math.PI} ${c.x} ${c.y})`} />
+        <circle cx={c.x + (b.size / 2) * PPM * Math.cos(p.th)} cy={c.y - (b.size / 2) * PPM * Math.sin(p.th)} r={3} fill="#EDEAE3" />
+      </>}
+      {hinge && <><circle cx={hinge.x} cy={hinge.y} r={8} className="block" /><circle cx={hinge.x} cy={hinge.y} r={2.5} fill="#EDEAE3" /></>}
+      {p.contact && <>
+        <circle cx={screen(p.contact).x} cy={screen(p.contact).y} r={4.5} fill="#A9C7F5" />
+        <text className="name" x={screen(p.contact).x + 8} y={screen(p.contact).y + 16}>contact</text>
+      </>}
+    </g>
+  )
 }
 
 /** zigzag between two screen points */
@@ -191,7 +244,7 @@ export default function Canvas(props: Props) {
           }
         }
         return (
-          <g key={l.id} className="grab" onPointerDown={e => props.onStringDown(e, l.id)}>
+          <g key={l.id} className="grab" data-sel={selected === l.id || undefined} onPointerDown={e => props.onStringDown(e, l.id)}>
             <path d={d} fill="none" stroke={selected === l.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === l.id ? 3 : 1.5} />
             <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
             {wheel && <><circle cx={wheel.x} cy={wheel.y} r={0.2 * PPM} className="block" /><circle cx={wheel.x} cy={wheel.y} r={2} fill="#CFCABF" /></>}
@@ -201,7 +254,7 @@ export default function Canvas(props: Props) {
       {scene.springs.map(k => {
         const d = coil(screen(centre(k.a)), screen(k.b ? centre(k.b) : k))
         return (
-          <g key={k.id} className="grab" onPointerDown={e => props.onSpringDown(e, k.id)}>
+          <g key={k.id} className="grab" data-sel={selected === k.id || undefined} onPointerDown={e => props.onSpringDown(e, k.id)}>
             <path d={d} fill="none" stroke={selected === k.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === k.id ? 3 : 1.5} />
             <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
             {!k.b && <circle cx={screen(k).x} cy={screen(k).y} r={5} fill="#EDEAE3" />}
@@ -211,13 +264,51 @@ export default function Canvas(props: Props) {
       {scene.blocks.map(b => {
         const c = screen(centre(b.id))
         return (
-          <g key={b.id} className="grab" onPointerDown={e => props.onBlockDown(e, b)}>
+          <g key={b.id} className={blockColor(scene, b.id) ? 'grab tinted' : 'grab'} style={{ color: blockColor(scene, b.id) }} data-sel={selected === b.id || undefined} onPointerDown={e => props.onBlockDown(e, b)}>
             {rect(centre(b.id), poses[b.id].angle, b.w, selected === b.id ? 'block on' : 'block')}
             {scene.blocks.length > 1 && <text className="name" x={c.x - (b.w / 2) * PPM + 12} y={c.y - 8}>{blockName(scene, b.id)}</text>}
           </g>
         )
       })}
       {group.map(fbd)}
+      {(scene.bodies ?? []).map(b => {
+        const p = props.bposes[b.id]
+        return <BodyShape key={b.id} scene={scene} b={b} p={p} selected={selected === b.id} onDown={e => props.onBodyDown(e, b)} />
+      })}
+      {(scene.bodies ?? []).filter(b => b.id === selected).map(b => {
+        const p = props.bposes[b.id], c = screen(p), k = Math.min(9, 150 / (b.mass * G))
+        const lit = (key: string) => hl === `${b.id}:${key}`
+        const label = (key: string): [string, string] => (key === 'g' ? ['mg', ''] : key === 'N' ? ['N', ''] : key === 'f' ? ['f', ''] : key === 'R' ? ['R', ''] : symbolOf(scene, b.id, { kind: 'applied', key }))
+        const motion = (x: number, y: number, scale: number) => {
+          const m = Math.hypot(x, y)
+          const q = m > 0.05 ? Math.min(m * scale, 120) / m : 0
+          return { dx: x * q, dy: -y * q }
+        }
+        const top = c.y - (isRound(b) ? b.size * PPM : 20) - 40
+        return (
+          <g key={b.id}>
+            {p.forces.map(f => {
+              const [text, sub] = label(f.key)
+              const from = screen({ x: f.px, y: f.py })
+              if (f.kind === 'torque') return <Curl key={f.key} at={c} r={(isRound(b) ? b.size * PPM : 40) + 16} ccw={b.forces.find(x => x.id === f.key)!.mag > 0} color={appliedColor(scene, f.key)} label="τ" on={lit(f.key)} />
+              return <Arrow key={f.key} from={from} dx={f.fx * k} dy={-f.fy * k} color={f.kind === 'applied' ? appliedColor(scene, f.key) : COLORS.force} label={text} sub={sub} on={lit(f.key)} />
+            })}
+            <Arrow from={{ x: c.x, y: top }} {...motion(p.vx, p.vy, 30)} color={COLORS.v} label="v" />
+            <Arrow from={{ x: c.x, y: top - 18 }} {...motion(p.ax, p.ay, 40)} color={COLORS.a} label="a" dash="10 3 2 3" />
+            {Math.abs(p.w) > 0.01 && <Curl at={c} r={(isRound(b) ? b.size * PPM : 40) + 30} ccw={p.w > 0} color={COLORS.v} label="ω" />}
+          </g>
+        )
+      })}
+      {/* an impulse on a rotating body lingers briefly at the point it hits */}
+      {(scene.bodies ?? []).flatMap(b => b.forces
+        .filter(f => f.kind === 'force' && f.at !== null && f.mag > 0 && (props.t === 0 ? selected === b.id : props.t >= f.at && props.t < f.at + 0.4))
+        .map(f => {
+          const p = props.bposes[b.id], ref = refAngle(scene, b)
+          const at = screen(offsetPoint(b, ref, p, p.th, f.d))
+          const len = Math.min(140, 30 + f.mag * 6), a = rad(f.angle + ref)
+          const [text, sub] = symbolOf(scene, b.id, { kind: 'applied', key: f.id })
+          return <Arrow key={f.id} from={{ x: at.x - len * Math.cos(a), y: at.y + len * Math.sin(a) }} dx={len * Math.cos(a)} dy={-len * Math.sin(a)} color={appliedColor(scene, f.id)} dash="2 4" label={text} sub={sub} />
+        }))}
       {/* an impulse is instantaneous, so its arrow lingers briefly to be seen */}
       {scene.blocks.flatMap(b => worldForces(scene, b)
         .filter(f => f.at !== null && f.mag > 0 && (props.t === 0 ? selected === b.id : props.t >= f.at && props.t < f.at + 0.4))
@@ -229,6 +320,10 @@ export default function Canvas(props: Props) {
           return <Arrow key={f.id} from={{ x: c.x - dx, y: c.y - dy }} dx={dx} dy={dy} color={appliedColor(scene, f.id)} dash="2 4" label={label} sub={sub} />
         }))}
       {ghost?.surface && <g className="ghost"><SurfaceShape s={ghost.surface} selected /></g>}
+      {ghost?.body && (() => {
+        const q = startPose(scene, ghost.body)
+        return <g className="ghost"><BodyShape scene={scene} b={ghost.body} p={{ ...q, contact: null }} selected /></g>
+      })()}
       {ghost?.pulley && <g className="ghost"><Wheel p={ghost.pulley} selected /></g>}
       {ghost?.block && (() => {
         const b = ghost.block

@@ -1,6 +1,8 @@
 // What the builders share: a saved, undoable document, a playback clock, canvas dragging and the page frame.
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import ModuleSelect from './ModuleSelect.tsx'
+import Trail from './Trail.tsx'
+import { GraphsToggle, Pace, SelectTag, step, usePace } from './view.tsx'
 
 export function useDoc<T>(key: string, initial: () => T, parse: (text: string) => T) {
   const [state, setState] = useState<{ doc: T; past: T[]; future: T[]; problem: string }>(() => {
@@ -47,21 +49,22 @@ export type Doc<T> = ReturnType<typeof useDoc<T>>
 export function useClock(duration: number) {
   const [t, setT] = useState(0)
   const [playing, setPlaying] = useState(false)
+  const pace = usePace()
   useEffect(() => {
     if (!playing) return
     let last = performance.now()
     let id = requestAnimationFrame(function tick(now) {
       // read the step now: React runs the updater later, after `last` has moved on
-      const step = Math.max(0, now - last) / 1000
+      const seconds = Math.max(0, now - last) / 1000
       last = now
-      setT(v => Math.min(duration, v + step))
+      setT(v => step(v, seconds, duration, pace))
       id = requestAnimationFrame(tick)
     })
     return () => cancelAnimationFrame(id)
-  }, [playing, duration])
+  }, [playing, duration, pace.speed, pace.loop])
   useEffect(() => { if (playing && t >= duration) setPlaying(false) }, [playing, t, duration])
   return {
-    t: Math.min(t, duration), playing, duration,
+    t: Math.min(t, duration), playing, duration, pace,
     toggle: () => { if (!playing && t >= duration) setT(0); setPlaying(!playing) },
     seek: (to: number) => { setPlaying(false); setT(to) },
   }
@@ -74,6 +77,7 @@ export function Transport({ clock }: { clock: Clock }) {
       <button className="play" onClick={clock.toggle}>{clock.playing ? '❚❚ Pause' : '▶ Play'}</button>
       <button onClick={() => clock.seek(0)}>Reset</button>
       <input type="range" aria-label="Time" min="0" max={clock.duration} step="any" value={clock.t} onChange={e => clock.seek(+e.target.value)} />
+      <Pace {...clock.pace} />
     </div>
   )
 }
@@ -112,12 +116,16 @@ type ShellProps<T> = {
   remove: () => void
   clock?: Clock
   inspector?: ReactNode
+  /** name of the selected object, shown on a tag that follows it */
+  selection?: string | null
+  /** true while some quantity is a variable: graph numbers are hidden */
+  marked?: boolean
   graphs: ReactNode
   equations: ReactNode
   children: ReactNode
 }
 
-export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, place, remove, clock, inspector, graphs, equations, children }: ShellProps<T>) {
+export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, place, remove, clock, inspector, selection, marked, graphs, equations, children }: ShellProps<T>) {
   const input = useRef<HTMLInputElement>(null)
   const keys = useRef({ doc, remove })
   keys.current = { doc, remove }
@@ -151,10 +159,11 @@ export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, pla
   }
 
   return (
-    <main className={clock ? 'builder' : 'builder still'}>
+    <main className={clock ? 'builder' : 'builder still'} data-vars={marked ? '' : undefined}>
       <header>
         <b>Axion</b>
         <ModuleSelect />
+        <GraphsToggle />
         <span />
         <button disabled={!doc.canUndo} onClick={doc.undo}>Undo</button>
         <button disabled={!doc.canRedo} onClick={doc.redo}>Redo</button>
@@ -179,6 +188,8 @@ export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, pla
       </nav>
       <div className="stage">
         {children}
+        <Trail off={false} />
+        <SelectTag label={selection ?? null} />
         {inspector && <aside className="props">{inspector}</aside>}
         {doc.problem && <p className="notice" role="alert">{doc.problem}</p>}
       </div>
@@ -193,10 +204,12 @@ export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, pla
 }
 
 /** a number box that only commits values inside its range */
-export function Num({ label, value, unit, min, max, onChange }: { label: string; value: number; unit?: string; min: number; max: number; onChange: (v: number) => void }) {
+export type Variable = { on: boolean; symbol: ReactNode; toggle: () => void }
+
+export function Num({ label, value, unit, min, max, onChange, variable }: { label: string; value: number; unit?: string; min: number; max: number; onChange: (v: number) => void; variable?: Variable }) {
   const [text, setText] = useState<string | null>(null)
   return (
-    <label>
+    <label className={variable ? (variable.on ? 'varies on' : 'varies') : undefined}>
       {label}
       <input type="number" step="any" min={min} max={max} value={text ?? String(+value.toPrecision(6))}
         onChange={e => {
@@ -206,6 +219,8 @@ export function Num({ label, value, unit, min, max, onChange }: { label: string;
         }}
         onBlur={() => setText(null)} />
       <i>{unit}</i>
+      {variable && <button type="button" className="var" aria-pressed={variable.on} aria-label={`Treat ${label} as a variable`} onClick={variable.toggle}
+        title="Treat as a variable: its numbers are hidden, but the value still shows its effect">{variable.symbol}</button>}
     </label>
   )
 }

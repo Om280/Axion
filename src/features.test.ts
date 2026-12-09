@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { energies, G, simulate, type Block, type Sample, type Scene } from './physics.ts'
-import { emptyScene, EXAMPLES, newBlock, parseScene } from './scene.ts'
+import { emptyScene, EXAMPLES, newBlock, parseScene, withValues } from './scene.ts'
+import { mask, symbolName } from './lab.ts'
 
 const near = (a: number, b: number, tol = 0.01) => assert.ok(Math.abs(a - b) < tol, `${a} != ${b}`)
 const floor = { id: 'i', x: 0, y: 1, len: 30, angle: 0 }
@@ -133,4 +134,55 @@ test('heavy pulley: a = (m1 − m2) g / (m1 + m2 + M/2), unequal tensions, energ
   const e = energies(scene, run).E
   assert.ok(Math.abs(e[150] - e[0]) < 0.3, `energy ${e[0]} ${e[150]}`)
   assert.deepEqual(parseScene(JSON.stringify(scene)), scene)
+})
+
+test('variables hide dependent numbers and keep the others', () => {
+  assert.equal(mask('F = 30.0 N', 'F = 20.0 N', 'F = 22.0 N'), 'F = ×1.50 N')
+  assert.equal(mask('g = 9.8, a = 4.90', 'g = 9.8, a = 4.90', 'g = 9.8, a = 5.39'), 'g = 9.8, a = ×1.00')
+  assert.equal(mask('v = 3', 'v = 0', 'v = 1'), 'v = ?')
+  assert.equal(mask('it slides at 2', 'it stays', 'it stays'), 'depends on the variables')
+  assert.equal(mask('v = -3 m/s', 'v = 3 m/s', 'v = 4 m/s'), 'v = ×-1.00 m/s')
+  assert.equal(mask('10-3 = 7', '10-2 = 8', '10-1 = 9'), '10-×1.50 = ×0.88')
+  assert.equal(symbolName('m1'), 'm₁')
+})
+
+test('variables, run length and numbered names survive saving', () => {
+  const saved = world({ surfaces: [incline], time: 30, numbered: true, vars: { 'b.mass': 2 } })
+  assert.deepEqual(parseScene(JSON.stringify(saved)), saved)
+  assert.throws(() => parseScene(JSON.stringify(world({ surfaces: [incline], time: 999 }))), /run length/)
+})
+
+test('a longer run length is honoured', () => {
+  assert.equal(simulate(world({ time: 30 })).duration, 30)
+})
+
+test('withValues changes only the marked quantities', () => {
+  const marked = world({ vars: { 'b.mass': 2 } })
+  const out = withValues(marked, () => 7)
+  assert.equal(out.blocks[0].mass, 7)
+  assert.equal(out.blocks[0].muk, marked.blocks[0].muk)
+})
+
+test('a chosen run length ends when the blocks have left', () => {
+  const run = simulate(world({ surfaces: [incline], blocks: [block({ v0: 20 })], time: 30 }))
+  assert.ok(run.duration < 30, `${run.duration}`)
+  near(run.duration, (run.samples.b.length - 1) / 240, 1e-9)
+})
+
+import { pinchView } from './pinch.ts'
+
+test('pinch: spreading zooms about the midpoint, moving pans, and the zoom is clamped', () => {
+  const v = { x: 0, y: 0, w: 960 }
+  // same fingers: nothing changes
+  assert.deepEqual(pinchView(v, { x: 100, y: 100 }, { x: 300, y: 100 }, { x: 100, y: 100 }, { x: 300, y: 100 }, 240, 2400), v)
+  // fingers twice as far apart: half the width, and the point between them stays put on screen
+  const z = pinchView(v, { x: 100, y: 100 }, { x: 300, y: 100 }, { x: 0, y: 100 }, { x: 400, y: 100 }, 240, 2400)
+  assert.equal(z.w, 480)
+  // the world point that was under the midpoint (200, 100) is now under the new midpoint (200, 100)
+  assert.equal(z.x, 100)
+  assert.equal(z.y, 50)
+  // both fingers slide 40 right: the view moves 40 left
+  const p = pinchView(v, { x: 100, y: 100 }, { x: 300, y: 100 }, { x: 140, y: 100 }, { x: 340, y: 100 }, 240, 2400)
+  assert.deepEqual(p, { x: -40, y: 0, w: 960 })
+  assert.equal(pinchView(v, { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 0, y: 0 }, { x: 1000, y: 0 }, 240, 2400).w, 240)
 })

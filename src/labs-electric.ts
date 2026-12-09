@@ -50,7 +50,7 @@ export const gaussLab: Lab = {
       const x = cx + rr * Math.cos(a), y = cy - rr * Math.sin(a)
       shapes.push(arrow(x, y, x + out * len * Math.cos(a), y - out * len * Math.sin(a), FIELD))
     }
-    shapes.push({ k: 'circle', x: cx + rr, y: cy, r: 7, fill: INK, drag: (x, y) => ({ r: clamp(Math.hypot(x - cx, p.shape === 1 ? 0 : y - cy) / S * 100, 1, 30) }) })
+    shapes.push({ k: 'circle', x: cx + rr, y: cy, r: 7, fill: INK, name: 'Gaussian surface', drag: (x, y) => ({ r: clamp(Math.hypot(x - cx, p.shape === 1 ? 0 : y - cy) / S * 100, 1, 30) }) })
     shapes.push(text(400, 485, len ? 'dashed: Gaussian surface through the point (drag the dot)' : 'no charge inside the dashed surface, so no field on it', MUTE))
     const formula = ['E = [λ|2 π ε_0 r]', 'E = [σ|2 ε_0]', r < A_GAUSS ? 'E = 0' : 'E = [Q|4 π ε_0 r^2]', r < A_GAUSS ? 'E = [Q r|4 π ε_0 R^3]' : 'E = [Q|4 π ε_0 r^2]'][p.shape]
     return {

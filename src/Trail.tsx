@@ -20,7 +20,7 @@ export default function Trail({ off }: { off: boolean }) {
     }
     const move = (e: PointerEvent) => {
       // only over bare paper, and never while dragging
-      if (e.buttons || !(e.target as Element).classList.contains('paper')) return
+      if (e.buttons || !['paper', 'canvas'].some(c => (e.target as Element).classList.contains(c))) return
       const r = stage.getBoundingClientRect()
       points.push({ x: e.clientX - r.left, y: e.clientY - r.top, at: performance.now() })
       frame ||= requestAnimationFrame(draw)

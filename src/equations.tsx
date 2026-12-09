@@ -1,6 +1,8 @@
 import { Fragment, type ReactNode } from 'react'
-import { axisOf, directionName, dot, falls, G, rad, wheelMass, type Acting, type Impact, type Sample, type Scene, type Vec } from './physics.ts'
-import { blockName, colorOf, symbolOf } from './symbols.ts'
+import { axisOf, directionName, dot, falls, G, rad, wheelMass, type Acting, type Impact, type Rigid, type Sample, type Scene, type Vec } from './physics.ts'
+import { inertia, isRound, type RAct, type RKick, type RSample } from './rigid.ts'
+import { appliedColor, blockColor, blockName, colorOf, massSymbol, symbolOf } from './symbols.ts'
+import { sym } from './lab.ts'
 
 export type Highlight = { hl: string | null; setHl: (v: string | null) => void }
 type Term = { sign: number; hl: string; body: ReactNode; color?: string; acting: Acting }
@@ -46,9 +48,9 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
         {term(t.hl, t.body, t.color)}
       </Fragment>
     ))
-  const section = (title: string, children: ReactNode, note?: string) => (
+  const section = (title: string, children: ReactNode, note?: string, color?: string) => (
     <section>
-      <h3>{title}</h3>
+      <h3 style={{ color }}>{title}</h3>
       <math display="block">{children}</math>
       {note && <p className="num">{note}</p>}
     </section>
@@ -151,15 +153,15 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
           <Fragment key={o.id}>
             {(o.terms(o.e).length > 0 || !rest) && section(`${title}${rest ? 'Equilibrium' : 'Newton’s second law'}, ${where} (${o.dir} +)`,
               <>{sum(o.terms(o.e))}<mo>=</mo>{rest ? <mn>0</mn> : <>{o.mass}{o.projectile ? named('a', 'x') : common ? <mi>a</mi> : named('a', o.sub)}</>}</>,
-              `m = ${o.b.mass} kg,  g = ${G} m/s²${o.surf?.angle ? `,  θ = ${Math.abs(o.surf.angle)}°` : ''}`)}
+              `${sym(massSymbol(scene, o.id))} = ${o.b.mass} kg,  g = ${G} m/s²${o.surf?.angle ? `,  θ = ${Math.abs(o.surf.angle)}°` : ''}`, blockColor(scene, o.id))}
             {(o.surf || o.projectile || other.length > 0) && section(
               `${title}${o.surf ? 'Equilibrium, normal to the surface' : o.projectile ? 'Newton’s second law, vertical (up +)' : 'Horizontal'}`,
               <>{sum(other)}<mo>=</mo>{o.projectile ? <>{o.mass}{named('a', 'y')}</> : <mn>0</mn>}</>,
-              o.projectile ? `horizontal a = ${o.s.ax.toFixed(2)},  vertical a = ${o.s.ay.toFixed(2)} m/s²` : undefined)}
+              o.projectile ? `horizontal a = ${o.s.ax.toFixed(2)},  vertical a = ${o.s.ay.toFixed(2)} m/s²` : undefined, blockColor(scene, o.id))}
             {friction && section(`${title}${rest ? 'Static' : 'Kinetic'} friction`,
               <>{term(`${o.id}:f`, named('f', o.sub))}<mo>{rest ? '≤' : '='}</mo>{named('μ', rest ? 's' : 'k')}{term(`${o.id}:N`, named('N', o.sub))}</>,
               rest ? `${size(friction).toFixed(2)} N ≤ ${(o.b.mus * size(normalForce)).toFixed(2)} N`
-                : `f = ${o.b.muk} × ${size(normalForce).toFixed(2)} = ${size(friction).toFixed(2)} N`)}
+                : `f = ${o.b.muk} × ${size(normalForce).toFixed(2)} = ${size(friction).toFixed(2)} N`, blockColor(scene, o.id))}
           </Fragment>
         )
       })}
@@ -196,6 +198,100 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
       <section>
         <h3>Values now</h3>
         <p className="num">{[...new Set(values.filter(Boolean))].join('\n')}</p>
+      </section>
+    </>
+  )
+}
+
+/** the equations of one rotating body: Newton's law, τ = Iα, rolling and the friction it needs */
+export function RigidEquations({ scene, b, s, kicks, hl, setHl }: { scene: Scene; b: Rigid; s: RSample; kicks: RKick[] } & Highlight) {
+  const round = isRound(b), R = b.size, I = inertia(b)
+  const onSurface = ['rolling', 'slipping', 'sliding', 'static'].includes(s.mode)
+  const t: Vec = onSurface ? { x: Math.cos(rad(s.angle)), y: Math.sin(rad(s.angle)) } : { x: 1, y: 0 }
+  const n: Vec = onSurface ? { x: -Math.sin(rad(s.angle)), y: Math.cos(rad(s.angle)) } : { x: 0, y: 1 }
+  const term = (key: string, body: ReactNode, color?: string) => (
+    <mrow className={hl === `${b.id}:${key}` ? 't on' : 't'} style={hl === `${b.id}:${key}` ? undefined : { color }}
+      onMouseEnter={() => setHl(`${b.id}:${key}`)} onMouseLeave={() => setHl(null)}>{body}</mrow>
+  )
+  type Item = { key: string; sign: number; body: ReactNode; color?: string }
+  const sum = (items: Item[]) => items.length === 0 ? <mn>0</mn> : [...items].sort((x, y) => y.sign - x.sign).map((it, i) => (
+    <Fragment key={it.key}>{(i > 0 || it.sign < 0) && <mo>{it.sign < 0 ? '−' : '+'}</mo>}{term(it.key, it.body, it.color)}</Fragment>
+  ))
+  const section = (title: string, children: ReactNode, note?: string) => (
+    <section><h3>{title}</h3><math display="block">{children}</math>{note && <p className="num">{note}</p>}</section>
+  )
+  const symbol = (f: RAct): [string, string] =>
+    f.kind === 'gravity' ? ['mg', ''] : f.kind === 'normal' ? ['N', ''] : f.kind === 'friction' ? ['f', ''] : f.kind === 'hinge' ? ['R', '']
+      : f.kind === 'torque' ? ['τ', symbolOf(scene, b.id, { kind: 'applied', key: f.key })[1]] : symbolOf(scene, b.id, { kind: 'applied', key: f.key })
+  const color = (f: RAct) => (f.kind === 'applied' || f.kind === 'torque' ? appliedColor(scene, f.key) : undefined)
+  const body = (f: RAct, tail?: ReactNode) => {
+    const [base, sub] = symbol(f)
+    return <>{f.kind === 'gravity' ? <><mi>m</mi><mi>g</mi></> : named(base, sub)}{tail}</>
+  }
+  /** forces written along a direction, with the angle they make where it is not square on */
+  const along = (dir: Vec): Item[] => s.forces.flatMap(f => {
+    const size = Math.hypot(f.fx, f.fy), c = size > 1e-6 ? dot({ x: f.fx, y: f.fy }, dir) / size : 0
+    if (f.kind === 'torque' || Math.abs(c) < 1e-4) return []
+    const trig = near(Math.abs(c), 1) ? null
+      : f.kind === 'gravity' && near(Math.abs(c), Math.sin(rad(s.angle))) ? <><mi>sin</mi><mi>θ</mi></>
+      : f.kind === 'gravity' && near(Math.abs(c), Math.cos(rad(s.angle))) ? <><mi>cos</mi><mi>θ</mi></>
+      : <><mi>cos</mi><mn>{Math.round((Math.acos(Math.abs(c)) * 180) / Math.PI)}°</mn></>
+    return [{ key: f.key, sign: Math.sign(c), body: body(f, trig), color: color(f) }]
+  })
+  /** torques about the centre, or about the hinge for a hinged rod */
+  const hinged = s.mode === 'hinged'
+  const hingeAt = hinged ? s.forces.find(f => f.kind === 'hinge') : undefined
+  const torqueOf = (f: RAct) => (hinged && hingeAt ? f.tq + (s.x - hingeAt.px) * f.fy - (s.y - hingeAt.py) * f.fx : f.tq)
+  const torques: Item[] = s.forces.filter(f => f.kind !== 'hinge' && Math.abs(torqueOf(f)) > 1e-9).map(f => {
+    const [base, sub] = symbol(f)
+    const label = f.kind === 'torque' ? named('τ', sub) : f.kind === 'friction' ? <>{named('f', '')}<mi>R</mi></>
+      : <>{named(f.kind === 'gravity' ? 'τ' : 'τ', f.kind === 'gravity' ? 'g' : base + sub)}</>
+    return { key: f.key, sign: Math.sign(torqueOf(f)), body: label, color: color(f) }
+  })
+  const Ieff = hinged && hingeAt ? I + b.mass * ((s.x - hingeAt.px) ** 2 + (s.y - hingeAt.py) ** 2) : I
+  const a = s.ax * t.x + s.ay * t.y
+  const sizeOf = (key: string) => { const f = s.forces.find(f => f.key === key); return f ? Math.hypot(f.fx, f.fy) : 0 }
+  const kineticT = 0.5 * b.mass * (s.vx ** 2 + s.vy ** 2), kineticR = 0.5 * I * s.w ** 2
+  const k = round ? I / (b.mass * R * R) : 0
+
+  return (
+    <>
+      {onSurface && section(`Newton’s second law, along the surface (${s.angle > 0 ? 'up the slope' : s.angle < 0 ? 'down the slope' : 'right'} +)`,
+        <>{sum(along(t))}<mo>=</mo><mi>m</mi><mi>a</mi></>,
+        `m = ${b.mass} kg,  g = ${G} m/s²${s.angle ? `,  θ = ${Math.abs(s.angle)}°` : ''}`)}
+      {onSurface && section('Normal to the surface', <>{sum(along(n))}<mo>=</mo><mn>0</mn></>)}
+      {s.mode === 'air' && <>
+        {section('Newton’s second law, horizontal (right +)', <>{sum(along({ x: 1, y: 0 }))}<mo>=</mo><mi>m</mi>{named('a', 'x')}</>)}
+        {section('Newton’s second law, vertical (up +)', <>{sum(along({ x: 0, y: 1 }))}<mo>=</mo><mi>m</mi>{named('a', 'y')}</>,
+          `a = (${two(s.ax)}, ${two(s.ay)}) m/s²`)}
+      </>}
+      {!(onSurface && !round) && section(`Torque about ${hinged ? 'the hinge' : 'the centre'} (counter-clockwise +)`,
+        <>{sum(torques)}<mo>=</mo>{hinged ? named('I', 'p') : <mi>I</mi>}<mi>α</mi></>,
+        `${hinged ? 'I_p = mL²/12 + md²' : round ? `I = ${k === 1 ? '' : `${Math.round(k * 100) / 100} `}mR²` : 'I = mL²/12'} = ${two(Ieff)} kg m²,  α = ${two(s.alpha)} rad/s²`)}
+      {s.mode === 'rolling' && section('Rolling without slipping: the contact point is at rest',
+        <><mi>a</mi><mo>=</mo><mi>α</mi><mi>R</mi></>, `|a| = ${two(Math.abs(a))} m/s²,  |α|R = ${two(Math.abs(s.alpha) * R)} m/s²`)}
+      {s.mode === 'rolling' && section('Friction needed to keep rolling',
+        <><mo>|</mo>{named('f', '')}<mo>|</mo><mo>≤</mo>{named('μ', 's')}<mi>N</mi></>,
+        `μs needed ≥ |f|/N = ${Math.abs(s.f).toFixed(2)} / ${s.N.toFixed(2)} = ${two(s.N > 1e-9 ? Math.abs(s.f) / s.N : 0)}   (μs = ${b.mus})`)}
+      {s.mode === 'slipping' && section('Slipping: kinetic friction',
+        <>{term('f', named('f', ''))}<mo>=</mo>{named('μ', 'k')}<mi>N</mi></>,
+        `slip speed ${two(s.slip)} m/s;  f = ${b.muk} × ${s.N.toFixed(2)} = ${Math.abs(s.f).toFixed(2)} N`)}
+      {hingeAt && section('Hinge reaction: m a_cm = ΣF + R',
+        <>{named('R', 'x')}<mo>=</mo><mn>{two(hingeAt.fx)}</mn><mi>N</mi><mo>,</mo>{named('R', 'y')}<mo>=</mo><mn>{two(hingeAt.fy)}</mn><mi>N</mi></>)}
+      {kicks.filter(h => h.id === b.id).map(h => (
+        <section key={`${h.t}-${h.L}`}>
+          <h3>Impulse at t = {h.t.toFixed(2)} s</h3>
+          <math display="block"><mi>J</mi><mo>=</mo><mi>m</mi><mo>Δ</mo><mi>v</mi><mo>,</mo><mi>L</mi><mo>=</mo><mi>r</mi><mo>×</mo><mi>J</mi><mo>=</mo><mi>I</mi><mo>Δ</mo><mi>ω</mi></math>
+          <p className="num">{`J = ${Math.hypot(h.J.x, h.J.y).toFixed(2)} N·s,  Δv = (${two(h.dv.x)}, ${two(h.dv.y)}) m/s\nL = ${two(h.L)} N·m·s,  Δω = ${two(h.dw)} rad/s`}</p>
+        </section>
+      ))}
+      <section>
+        <h3>Values now</h3>
+        <p className="num">{[
+          `speed = ${two(Math.hypot(s.vx, s.vy))} m/s,  ω = ${two(s.w)} rad/s`,
+          `KE translational = ${two(kineticT)} J,  rotational = ${two(kineticR)} J`,
+          ...(s.N > 1e-9 ? [`N = ${two(sizeOf('N'))} N,  f = ${two(Math.abs(s.f))} N`] : []),
+        ].join('\n')}</p>
       </section>
     </>
   )

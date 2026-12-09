@@ -6,6 +6,7 @@ import { bankedLab, collisionLab, lineMotionLab, loopLab, projectileLab, riverLa
 import { angularLab, balanceLab, binaryLab, buoyancyLab, capillaryLab, comLab, drainLab, inertiaLab, pascalLab, sphereLab, terminalLab, toppleLab } from './labs-bodies.ts'
 import { bindingLab, bohrLab, broglieLab, decayLab, huygensLab, polarisationLab, prismLab, refractionLab, singleSlitLab, surfaceLab, xrayLab } from './labs-light.ts'
 import { capacitorLab, coilLab, currentFieldLab, dipoleLab, driftLab, galvanometerLab, gaussLab, generatorLab, magnetLab, materialsLab, rodLab, transformerLab, wiresLab } from './labs-electric.ts'
+import { hingedRodLab, offsetLab, pulleyLab, torqueLab } from './labs-torque.ts'
 import { carnotLab, dopplerLab, kineticLab, shmLab, standingLab } from './labs-heat-sound.ts'
 import { calorimetryLab, conductionLab, dimensionLab, diodeLab, displacementLab, errorLab, gaugeLab, logicLab, optoLab, radiationLab, rectifierLab, spectrumLab, wireLab } from './labs-new.ts'
 
@@ -39,7 +40,11 @@ export const MODULES: Module[] = [
     exp('inertia', 'Moment of inertia', inertiaLab),
     exp('balance', 'Moments on a metre scale', balanceLab),
     exp('angular', 'Angular momentum', angularLab),
-    exp('topple', 'Slide or topple', toppleLab)),
+    exp('topple', 'Slide or topple', toppleLab),
+    exp('torque', 'Torque on a rigid body', torqueLab),
+    exp('offset', 'Force at an offset on a free body', offsetLab),
+    exp('rodfall', 'Rod released from the horizontal', hingedRodLab),
+    exp('pulley', 'Pulley and hanging mass', pulleyLab)),
   m('gravitation', 'Gravitation',
     'orbital and escape speed, conic orbits, period, energy of a satellite, g with altitude and depth, potential of a sphere and shell, binary stars',
     exp('satellite', 'Launching a satellite', gravitation),

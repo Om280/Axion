@@ -5,14 +5,36 @@ export const COLORS = { force: '#F2937A', v: '#7FD1AE', a: '#E8C468', drive: '#C
 // violet, pink and the UI blue stay free; beyond three the subscripts tell forces apart
 const APPLIED = ['#5FD3E3', '#C3DB62', '#2FB3A3']
 
-export const blockName = (scene: Scene, id: string) => String.fromCharCode(65 + (scene.blocks.findIndex(b => b.id === id) % 26))
+export const blockName = (scene: Scene, id: string) => {
+  const i = scene.blocks.findIndex(b => b.id === id)
+  return scene.numbered ? String(i + 1) : String.fromCharCode(65 + (i % 26))
+}
 
-const appliedIds = (scene: Scene) => scene.blocks.flatMap(b => b.forces.map(f => f.id))
+// hues no force, velocity or acceleration arrow uses
+const BLOCKS = ['#B39DEB', '#E79BC0', '#9DBF8E', '#C7B07A', '#8D9AE6', '#D58BE0']
+/** one colour per block once there is more than one to tell apart */
+export const blockColor = (scene: Scene, id: string) =>
+  scene.blocks.length > 1 ? BLOCKS[scene.blocks.findIndex(b => b.id === id) % BLOCKS.length] : undefined
+
+/** a rotating body's name: Disc, Ring, Sphere or Rod, numbered when there are several of a kind */
+export const bodyName = (scene: Scene, id: string) => {
+  const all = scene.bodies ?? []
+  const b = all.find(o => o.id === id)
+  if (!b) return ''
+  const same = all.filter(o => o.shape === b.shape)
+  const name = b.shape[0].toUpperCase() + b.shape.slice(1)
+  return same.length > 1 ? `${name} ${same.indexOf(b) + 1}` : name
+}
+
+const appliedIds = (scene: Scene) => [...scene.blocks.flatMap(b => b.forces.map(f => f.id)), ...(scene.bodies ?? []).flatMap(b => b.forces.map(f => f.id))]
 
 export const appliedColor = (scene: Scene, forceId: string) => APPLIED[appliedIds(scene).indexOf(forceId) % APPLIED.length]
 
 export const colorOf = (scene: Scene, f: Acting) =>
   f.kind === 'applied' ? appliedColor(scene, f.key) : f.kind === 'drive' ? COLORS.drive : f.kind === 'spring' ? '#CFCABF' : COLORS.force
+
+/** a block's mass as base_subscript, e.g. m, m_A or m_1 */
+export const massSymbol = (scene: Scene, id: string) => (scene.blocks.length > 1 ? `m_${blockName(scene, id)}` : 'm')
 
 /** [symbol, subscript] for a force acting on a block */
 export function symbolOf(scene: Scene, blockId: string, f: { kind: Acting['kind']; key: string }): [string, string] {
@@ -36,7 +58,7 @@ export function symbolOf(scene: Scene, blockId: string, f: { kind: Acting['kind'
     }
     case 'applied': {
       const all = appliedIds(scene)
-      const impulse = scene.blocks.some(b => b.forces.some(x => x.id === f.key && x.at !== null))
+      const impulse = [...scene.blocks, ...(scene.bodies ?? [])].some(b => b.forces.some(x => x.id === f.key && x.at !== null))
       return [impulse ? 'J' : 'F', all.length > 1 ? String(all.indexOf(f.key) + 1) : '']
     }
   }

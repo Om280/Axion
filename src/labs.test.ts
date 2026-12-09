@@ -127,3 +127,20 @@ test('saved values are clamped, and unknown pages open Mechanics', () => {
   assert.equal(new Set(MODULES.map(m => m.id)).size, MODULES.length)
   for (const m of MODULES) assert.equal(new Set(m.experiments.map(e => e.id)).size, m.experiments.length, m.id)
 })
+
+test('every typical question points at a real experiment and a legal setting', async () => {
+  const { QUESTIONS } = await import('./pyq.ts')
+  const { MODULES } = await import('./modules.ts')
+  for (const [id, list] of Object.entries(QUESTIONS)) {
+    const [m, e] = id.split('/')
+    const lab = MODULES.find(x => x.id === m)?.experiments.find(x => x.id === e)?.lab
+    assert.ok(lab, `${id} is not an experiment`)
+    for (const q of list) for (const [key, value] of Object.entries(q.set)) {
+      const c: (typeof lab.controls)[number] | undefined = lab.controls.find(x => x.key === key)
+      assert.ok(c, `${id}: no control ${key}`)
+      const ok: boolean = c.options ? Number.isInteger(value) && value >= 0 && value < c.options.length : value >= c.min! && value <= c.max!
+      assert.ok(ok, `${id}: ${key} = ${value} is out of range`)
+    }
+  }
+  for (const m of MODULES) for (const e of m.experiments) if (e.lab) assert.ok(QUESTIONS[`${m.id}/${e.id}`]?.length, `${m.id}/${e.id} has no typical question`)
+})

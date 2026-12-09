@@ -12,7 +12,7 @@ export type Control = {
 type Style = { c?: string; w?: number; dash?: boolean }
 export type Shape = Style & (
   | { k: 'line' | 'arrow'; x1: number; y1: number; x2: number; y2: number; label?: string; opacity?: number }
-  | { k: 'circle'; x: number; y: number; r: number; fill?: string; drag?: (x: number, y: number) => P }
+  | { k: 'circle'; x: number; y: number; r: number; fill?: string; name?: string; drag?: (x: number, y: number) => P }
   | { k: 'rect'; x: number; y: number; width: number; height: number; fill?: string }
   | { k: 'path'; pts: [number, number][]; fill?: string }
   | { k: 'text'; x: number; y: number; s: string }
@@ -67,3 +67,48 @@ export const path = (pts: [number, number][], c = INK, o: Extra & { fill?: strin
 /** n + 1 evenly spaced samples of a point function over [from, to] */
 export const trail = (from: number, to: number, n: number, at: (u: number) => [number, number]): [number, number][] =>
   Array.from({ length: n + 1 }, (_, i) => at(from + ((to - from) * i) / n))
+
+// ---- variables: a quantity whose number is not known ----
+
+/** a value well away from the present one, used to find which results depend on it */
+export const nudge = (v: number, lo: number, hi: number) => {
+  const away = (hi - lo) * 0.137 || 1
+  return v + away <= hi ? v + away : v - away
+}
+
+const SUBS: Record<string, string> = { ...Object.fromEntries([...'0123456789'].map((d, i) => [d, '₀₁₂₃₄₅₆₇₈₉'[i]])), a: 'ₐ', e: 'ₑ', h: 'ₕ', i: 'ᵢ', j: 'ⱼ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', o: 'ₒ', p: 'ₚ', r: 'ᵣ', s: 'ₛ', t: 'ₜ', u: 'ᵤ', v: 'ᵥ', x: 'ₓ' }
+/** "T_h" as T with a subscript: Unicode where it has the letters, else the underscore stays */
+export const sym = (s: string) => {
+  const [base, sub] = s.split('_')
+  return sub === undefined ? base : [...sub].every(c => c in SUBS) ? base + [...sub].map(c => SUBS[c]).join('') : s
+}
+// the conventional symbol of every control key (keys with a trailing number fall back to a subscript)
+const SYMBOLS: Record<string, string> = {
+  rf: 'r_f', tf: 'τ_f', df: 'd_f', theta0: 'θ_0',
+  theta: 'θ', angle: 'θ', heading: 'θ', mid: 'θ_m', mu: 'μ', mus: 'μ_s', muk: 'μ_k', rho: 'ρ', rhos: 'ρ_s', rhol: 'ρ_l', wl: 'λ', lambda: 'λ', alpha: 'α',
+  phi: 'φ', emf: 'ε', eff: 'η', torque: 'τ', w: 'ω', boat: 'v_b', river: 'v_r', width: 'w', offset: 'd', size: 'R', pivot: 'x_p', mass: 'm', mag: 'F',
+  ms: 'm_s', mw: 'm_w', Ts: 'T_s', Tw: 'T_w', Th: 'T_h', Tc: 'T_c', vs: 'v_s', vo: 'v_o', xo: 'x_o', xp: 'x_p', yp: 'y_p', Ig: 'I_g', BH: 'B_H',
+  Vp: 'V_p', Np: 'N_p', Ns: 'N_s', temp: 'T_a', half: 't½', length: 'l', zero: 'x_0', dL: 'ΔL', dt: 'Δt', load: 'm', radius: 'r', gap: 'd',
+  logf: 'log f', light: 'I_L', side: 'a', Eg: 'E_g', fill: 'x', now: 'f', ratio: 'r',
+}
+export const symbolName = (key: string) => sym(SYMBOLS[key] ?? key.replace(/(?<=\D)(\d+)$/, '_$1'))
+
+// a minus glued to a number is its sign, so a value that flips direction reads ×-1.00
+const NUMBER = /((?:(?<![\w.)])[-−])?\d+(?:\.\d+)?(?:e[+-]?\d+)?)/
+
+/**
+ * `now` with every number that depends on a variable written as a multiple of what it was in `start`.
+ * `probe` is the same text with the variables moved, so dependence shows even before the user changes anything.
+ */
+export function mask(now: string, start: string, probe: string): string {
+  const a = now.split(NUMBER), b = start.split(NUMBER), c = probe.split(NUMBER)
+  const same = (x: string[]) => x.length === a.length && x.every((part, i) => i % 2 === 1 || part === a[i])
+  if (a.length === 1) return now
+  if (!same(b) || !same(c)) return 'depends on the variables'
+  return a.map((part, i) => {
+    if (i % 2 === 0 || (part === b[i] && part === c[i])) return part
+    const value = (text: string) => +text.replace('−', '-')
+    // + 0 so a vanishing ratio is not written -0.00
+    return value(b[i]) === 0 ? '?' : `×${(Math.round((value(part) / value(b[i])) * 100) / 100 + 0).toFixed(2)}`
+  }).join('')
+}

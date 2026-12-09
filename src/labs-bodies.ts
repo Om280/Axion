@@ -35,7 +35,7 @@ export const comLab: Lab = {
       const [x, y] = at(p[`x${i}`], p[`y${i}`])
       shapes.push(line(cx, cy, x, y, LINE, { dash: true }))
       shapes.push({
-        k: 'circle', x, y, r: 8 + 5 * Math.cbrt(p[`m${i}`]), fill: '#2A3445', c: BLUE,
+        k: 'circle', x, y, r: 8 + 5 * Math.cbrt(p[`m${i}`]), fill: '#2A3445', c: BLUE, name: `Mass ${i}`,
         drag: (px, py) => ({ [`x${i}`]: clamp((px - O[0]) / U, 0, 10), [`y${i}`]: clamp((O[1] - py) / U, 0, 6) }),
       })
       shapes.push(text(x, y + 4, `m${i}`))
@@ -313,7 +313,7 @@ export const sphereLab: Lab = {
       shapes: [
         circle(cx, cy, R, shell ? 'none' : '#2A2D33', MUTE),
         line(cx, cy, 760, cy, LINE, { dash: true }),
-        { k: 'circle', x: px, y: cy, r: 8, fill: INK, drag: x => ({ x: clamp((x - cx) / R, 0, 3) }) },
+        { k: 'circle', x: px, y: cy, r: 8, fill: INK, name: 'Field point', drag: x => ({ x: clamp((x - cx) / R, 0, 3) }) },
         ...(c.g > 0.01 ? [arrow(px, cy, px - c.g * 110, cy, FIELD, 'g')] : [text(px, cy - 20, 'g = 0', FIELD)]),
         text(cx, cy + R + 24, 'radius R', MUTE),
       ],
