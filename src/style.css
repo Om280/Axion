@@ -290,3 +290,9 @@ header b::before { content: none; }
 /* walls and constraints */
 .canvas .anchor { fill: #1A1C1F; stroke: #EDEAE3; stroke-width: 1.5; pointer-events: none; }
 .canvas .wall path { pointer-events: none; }
+
+/* mechanics finish */
+.tie { pointer-events: none }
+.tie path { fill: none; stroke: #A9C7F5; stroke-width: 2; stroke-dasharray: 6 5 }
+.tie path.hit { stroke-dasharray: none; stroke-width: 4; opacity: 0.6 }
+.tie circle, .tie rect { fill: none; stroke: #A9C7F5; stroke-width: 2 }

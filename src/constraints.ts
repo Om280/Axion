@@ -1,6 +1,6 @@
 // Constraint equations of the selected system, as lines of the Maths markup (see Maths in Lab.tsx):
 // a string of fixed length, a pulley that moves, a block that has to stay on a moving wedge.
-import { centreAt, directionName, dot, falls, fixedEnd, rad, stringGeometry, type Sample, type Scene, type Vec } from './physics.ts'
+import { centreAt, directionName, dot, falls, fixedEnd, rad, springEq, stringGeometry, type Sample, type Scene, type Vec } from './physics.ts'
 import { blockName } from './symbols.ts'
 
 export type Line = [title: string, math: string, note?: string]
@@ -62,6 +62,14 @@ export function constraintLines(scene: Scene, ids: string[], poses: Record<strin
         ? ` a_rel = ${f2(dot(rel, t))} m/s², ${sub('a', b.id).replace(/[{}]/g, '')}⊥ − ${sub('a', wedge.id).replace(/[{}]/g, '')}⊥ = ${f2(dot(rel, nrm))} m/s²`
         : ''}`])
   }
+
+  // two springs in series share one tension, and their extensions add
+  scene.springs.filter(k => k.series && ids.includes(k.a)).forEach(k => {
+    const e = springEq(k)
+    out.push([`Springs in series${scene.springs.length > 1 ? ` ${scene.springs.findIndex(x => x.id === k.id) + 1}` : ''}: one tension`,
+      'T_1 = T_2 = T , x = x_1 + x_2 , [1|k_{eq}] = [1|k_1] + [1|k_2]',
+      `The knot between them is massless, so the same T pulls both. k₁ = ${k.k} and k₂ = ${k.series!.k} N/m give k_eq = ${e.k.toFixed(2)} N/m and a natural length ${e.L0.toFixed(2)} m.`])
+  })
 
   if (unknowns) {
     const bodies = ids.length

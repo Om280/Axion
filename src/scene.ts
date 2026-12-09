@@ -259,10 +259,28 @@ function againstWall(scene: Scene, b: Block, x: number, y: number): Vec {
   return { x, y }
 }
 
-/** puts the fixed end of a spring or string at p: on a wall (with an anchor to it) when close to one */
+/** the nearest point on a surface or the ground to p, within `reach` */
+export function nearSurface(scene: Scene, p: Vec, reach = 0.25): { surf: Surface; d: number } | undefined {
+  let best: { surf: Surface; d: number; gap: number } | undefined
+  for (const surf of [...scene.surfaces, GROUND]) {
+    const t = tangent(surf)
+    const d = Math.min(surf.len, Math.max(0, (p.x - surf.x) * t.x + (p.y - surf.y) * t.y))
+    const q = pointAt(surf, d)
+    const gap = Math.hypot(p.x - q.x, p.y - q.y)
+    if (gap < reach && (!best || gap < best.gap)) best = { surf, d, gap }
+  }
+  return best
+}
+
+/** puts the fixed end of a spring or string at p: on a wall, surface or the ground (with an anchor to it) when close to one */
 function endOn(scene: Scene, a: Block, p: Vec): { x: number; y: number; wall?: Anchor } {
   const hit = nearWall(scene, p)
-  if (!hit) return p
+  if (!hit) {
+    const on = nearSurface(scene, p)
+    if (!on) return p
+    const d = round(on.d, 0.05)
+    return { ...pointAt(on.surf, d), wall: { id: on.surf.id, d } }
+  }
   // a block level with or directly under the point gives a straight spring or a plumb string
   const c = centreAt(baseOf(scene, a), frameAngle(scene, a))
   const t = { x: Math.cos(rad(hit.wall.angle)), y: Math.sin(rad(hit.wall.angle)) }
@@ -277,11 +295,13 @@ export function anchorString(scene: Scene, a: Block, p: Vec, over: string | null
   return { id: uid(), a: a.id, b: null, over, ...end }
 }
 
-/** springs and strings fixed to a wall follow it */
+/** springs and strings fixed to a wall, surface or the ground follow it */
 export function syncAnchors(scene: Scene): Scene {
   const follow = <T extends { wall?: Anchor; x?: number; y?: number }>(o: T): T => {
     const w = o.wall && scene.walls?.find(w => w.id === o.wall!.id)
-    return w ? { ...o, ...wallPoint(w, Math.min(o.wall!.d, w.len)) } : o
+    const s = o.wall && !w ? surfaceOf(scene, o.wall.id) : undefined
+    const q = w ? wallPoint(w, Math.min(o.wall!.d, w.len)) : s && pointAt(s, Math.min(o.wall!.d, s.len))
+    return q ? { ...o, ...q } : o
   }
   return { ...scene, springs: scene.springs.map(follow), strings: scene.strings.map(follow) }
 }
@@ -311,6 +331,45 @@ export function anchorSpring(scene: Scene, a: Block, p: Vec): Spring {
   if (fixed.wall) end = fixed
   const L0 = Math.min(20, Math.max(0.05, Math.hypot(end.x - c.x, end.y - c.y)))
   return { id: uid(), a: a.id, b: null, x: end.x, y: end.y, k: 20, L0, ...(fixed.wall ? { wall: fixed.wall } : {}) }
+}
+
+/** a spring from block a tied onto the end of spring s that is next to a: they become one chain with a massless knot between.
+ * The chain starts relaxed at its present length. Undefined when s does not end at a, or is already a chain. */
+export function tieSeries(scene: Scene, a: Block, s: Spring): Spring | undefined {
+  if (s.series || (s.a !== a.id && s.b !== a.id)) return undefined
+  const far = s.a === a.id ? s.b : s.a
+  const farBlock = scene.blocks.find(b => b.id === far)
+  const end = farBlock ? centreAt(baseOf(scene, farBlock), frameAngle(scene, farBlock)) : { x: s.x, y: s.y }
+  const c = centreAt(baseOf(scene, a), frameAngle(scene, a))
+  const L = Math.hypot(end.x - c.x, end.y - c.y)
+  const k = { k: 20, L0: Math.min(20, Math.max(0.05, L - s.L0)), series: { k: s.k, L0: s.L0 } }
+  return far && s.a !== a.id ? { id: s.id, a: a.id, b: far, x: 0, y: 0, ...k } : { ...s, ...k }
+}
+
+/** what a spring or string started at block a would tie to if released at p, so it can be previewed: another block,
+ * (for a spring) a spring ending at a that it would join in series, or else a fixed end as placed by anchorSpring / anchorString */
+export function tieTarget(scene: Scene, a: Block, p: Vec, kind: 'string' | 'spring'): { to: Vec; block?: string; spring?: string; fixed?: boolean } {
+  const centre = (b: Block) => centreAt(baseOf(scene, b), frameAngle(scene, b))
+  const over = scene.blocks.find(b => {
+    const base = baseOf(scene, b)
+    return b.id !== a.id && Math.abs(p.x - base.x) < b.w / 2 && p.y - base.y > -0.1 && p.y - base.y < (isWedge(b) ? wedgeHeight(b) : BH) + 0.1
+  })
+  if (over) return { to: centre(over), block: over.id }
+  if (kind === 'spring') {
+    const from = centre(a)
+    const joinable = scene.springs.find(k => {
+      if (k.series || (k.a !== a.id && k.b !== a.id)) return false
+      const far = k.a === a.id ? k.b : k.a
+      const farBlock = scene.blocks.find(b => b.id === far)
+      const to = farBlock ? centre(farBlock) : { x: k.x, y: k.y }
+      const len2 = (to.x - from.x) ** 2 + (to.y - from.y) ** 2 || 1
+      const f = Math.min(1, Math.max(0, ((p.x - from.x) * (to.x - from.x) + (p.y - from.y) * (to.y - from.y)) / len2))
+      return Math.hypot(p.x - from.x - f * (to.x - from.x), p.y - from.y - f * (to.y - from.y)) < 0.3
+    })
+    if (joinable) return { to: p, spring: joinable.id }
+  }
+  const end = kind === 'spring' ? anchorSpring(scene, a, p) : anchorString(scene, a, p, null)
+  return { to: { x: end.x ?? 0, y: end.y ?? 0 }, fixed: true }
 }
 
 /** snaps a surface to the grid, then to the ends of other surfaces */
@@ -378,7 +437,7 @@ export function parseScene(text: string): Scene {
   }))
   const anchor = (v: unknown): { wall?: Anchor } => {
     const a = v && typeof v === 'object' ? v as Record<string, unknown> : null
-    return a ? { wall: { id: ref(a.id, walls, 'wall'), d: num(a.d, 0, 20, 'position on the wall') } } : {}
+    return a ? { wall: { id: ref(a.id, [...walls, ...surfaces, GROUND], 'wall or surface'), d: num(a.d, 0, 400, 'position on the wall') } } : {}
   }
   const strings = list(raw.strings, 'strings').map((l): Link => {
     const a = ref(l.a, blocks, 'block')
@@ -399,7 +458,8 @@ export function parseScene(text: string): Scene {
   const springs = list(raw.springs ?? [], 'springs').map(k => {
     const a = ref(k.a, blocks, 'block'), b = k.b === null ? null : ref(k.b, blocks, 'block')
     if (a === b) bad('a spring needs two different ends')
-    return { id: id(k.id), a, b, x: num(k.x, -50, 50, 'x'), y: num(k.y, -50, 50, 'y'), k: num(k.k, 0.1, 2000, 'stiffness'), L0: num(k.L0, 0.05, 20, 'natural length'), ...(b === null ? anchor(k.wall) : {}) }
+    return { id: id(k.id), a, b, x: num(k.x, -50, 50, 'x'), y: num(k.y, -50, 50, 'y'), k: num(k.k, 0.1, 2000, 'stiffness'), L0: num(k.L0, 0.05, 20, 'natural length'), ...(b === null ? anchor(k.wall) : {}),
+      ...(k.series ? { series: { k: num(obj(k.series).k, 0.1, 2000, 'stiffness'), L0: num(obj(k.series).L0, 0.05, 20, 'natural length') } } : {}) }
   })
   const bodies = (raw.bodies === undefined ? [] : list(raw.bodies, 'bodies')).map((b): Rigid => {
     const shape = ['disc', 'ring', 'sphere', 'rod'].includes(b.shape as string) ? b.shape as Shape : bad('unknown body shape')

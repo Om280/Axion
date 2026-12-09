@@ -38,10 +38,14 @@ export type Block = {
   /** a movable wedge: w is its base, this the angle of its inclined face (positive rises to the right); blocks rest on the face */
   wedge?: number
 }
-/** a fixed end held on a wall: d is the distance along the wall from its start */
+/** a fixed end held on a wall, a surface or the ground (id says which): d is the distance along it from its start */
 export type Anchor = { id: string; d: number }
-/** b is another block, or null for an end fixed at (x, y), which follows its wall when there is one */
-export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number; wall?: Anchor }
+/** b is another block, or null for an end fixed at (x, y), which follows its wall or surface when there is one.
+ * series: a second, massless-knotted spring between this one and its far end (k, L0 are the one next to block a). */
+export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number; wall?: Anchor; series?: { k: number; L0: number } }
+/** the single spring a chain of two in series acts as: 1/k = 1/k1 + 1/k2, natural lengths add */
+export const springEq = (s: Pick<Spring, 'k' | 'L0' | 'series'>) =>
+  s.series ? { k: (s.k * s.series.k) / (s.k + s.series.k), L0: s.L0 + s.series.L0 } : { k: s.k, L0: s.L0 }
 /** a fixed rigid surface starting at (x, y), going len along angle; side -1 flips which face is free (a ceiling is angle 0, side -1) */
 export type Wall = { id: string; x: number; y: number; len: number; angle: number; side: 1 | -1 }
 export const wallNormal = (w: Wall): Vec => ({ x: -w.side * Math.sin(rad(w.angle)), y: w.side * Math.cos(rad(w.angle)) })
@@ -134,6 +138,12 @@ export const baseOf = (scene: Scene, b: Block): Vec => {
 }
 export const centreAt = (base: Vec, angle: number): Vec =>
   ({ x: base.x + (across(angle).x * BH) / 2, y: base.y + (across(angle).y * BH) / 2 })
+/** where a block or wedge is drawn from and its force arrows start: a block's middle, a wedge's centroid (a third of the way up, and of the base from the upright side) */
+export function centroidOf(b: Block, base: Vec, angle: number): Vec {
+  if (!isWedge(b)) return centreAt(base, angle)
+  const t = along(angle), n = across(angle), lx = Math.sign(b.wedge!) * b.w / 6, ly = wedgeHeight(b) / 3
+  return { x: base.x + t.x * lx + n.x * ly, y: base.y + t.y * lx + n.y * ly }
+}
 
 /** where the two halves of a string leave the pulley wheel, for block centres a and b */
 export function rimPoints(p: Pulley, a: Vec, b: Vec): [Vec, Vec] {
@@ -160,6 +170,13 @@ export function stringGeometry(scene: Scene, l: Link, a: Vec, b: Vec) {
   const sideA = p ? Math.hypot(a.x - pa.x, a.y - pa.y) : Math.hypot(a.x - b.x, a.y - b.y)
   const sideB = p ? Math.hypot(b.x - pb.x, b.y - pb.y) : 0
   return { pa, pb, sideA: falls(l) * sideA, sideB, length: falls(l) * sideA + sideB, ua: unit(pa, a), ub: unit(pb, b) }
+}
+
+/** where the massless knot between two springs in series sits: equal tensions fix it exactly, on the line from a to b */
+export function knotAt(s: Spring, a: Vec, b: Vec): Vec {
+  const e = springEq(s), u = unit(a, b)
+  const d = s.L0 + (e.k * (Math.hypot(b.x - a.x, b.y - a.y) - e.L0)) / s.k
+  return { x: a.x + u.x * d, y: a.y + u.y * d }
 }
 
 /** the fixed point a string with b === null is tied to */
@@ -208,7 +225,8 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
           if (k.b !== null && !other) continue
           const from = ahead(s), to = other ? ahead(other) : k
           const length = Math.hypot(to.x - from.x, to.y - from.y)
-          const pull = length > 1e-9 ? (k.k * (length - k.L0)) / length : 0
+          const eq = springEq(k)
+          const pull = length > 1e-9 ? (eq.k * (length - eq.L0)) / length : 0
           forces.push({ key: k.id, kind: 'spring', fx: pull * (to.x - from.x), fy: pull * (to.y - from.y) })
         }
       }
@@ -269,16 +287,18 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
       return [{ low, high, t: a.t, target, j: 0 }]
     }))
 
-    // a wall is a fixed surface: a block touching it gets a normal impulse and friction (wedges are not tested against walls)
+    // a wall is a fixed surface: a block or wedge touching it gets a normal impulse and friction
     const touchingWalls = (scene.walls ?? []).flatMap(w => bodies.flatMap(o => {
-      if (isWedge(o.s.b)) return []
       const n = wallNormal(w), t = { x: Math.cos(rad(w.angle)), y: Math.sin(rad(w.angle)) }
-      const tb = along(o.s.angle), nb = across(o.s.angle)
-      const reach = (d: Vec) => (o.s.b.w / 2) * Math.abs(dot(tb, d)) + (BH / 2) * Math.abs(dot(nb, d))
-      const rel = { x: o.centre.x - w.x, y: o.centre.y - w.y }
-      const gap = dot(rel, n) - reach(n), u = dot(rel, t)
+      const tb = along(o.s.angle), nb = across(o.s.angle), hw = o.s.b.w / 2
+      // the four corners of a block, or the three of a wedge (its upright side is on the side it rises to)
+      const local: [number, number][] = isWedge(o.s.b)
+        ? [[-hw, -BH / 2], [hw, -BH / 2], [Math.sign(o.s.b.wedge!) * hw, wedgeHeight(o.s.b) - BH / 2]]
+        : [[-hw, -BH / 2], [hw, -BH / 2], [hw, BH / 2], [-hw, BH / 2]]
+      const corners = local.map(([a, b]) => ({ x: o.centre.x - w.x + tb.x * a + nb.x * b, y: o.centre.y - w.y + tb.y * a + nb.y * b }))
+      const gap = Math.min(...corners.map(c => dot(c, n))), us = corners.map(c => dot(c, t))
       // beside the wall's ends, or well inside it, there is nothing to touch
-      if (u < -reach(t) || u > w.len + reach(t) || gap < -0.5) return []
+      if (Math.max(...us) < 0 || Math.min(...us) > w.len || gap < -0.5) return []
       const approach = -(o.s.vx * n.x + o.s.vy * n.y)
       if (gap - approach * DT > 1e-6) return []
       const target = approach > 0.2 ? scene.e * approach : gap > 0 ? -gap / DT : (-gap * 0.1) / DT
@@ -680,7 +700,8 @@ export function senses(scene: Scene, run: Run): Record<string, number> {
   const ordered = [...scene.blocks].sort((a, b) => Math.abs(evidence(b.id)) - Math.abs(evidence(a.id)))
   for (const root of ordered) {
     if (out[root.id]) continue
-    out[root.id] = evidence(root.id) || 1
+    // a wedge is always measured towards the right, like a block on the ground
+    out[root.id] = isWedge(root) ? 1 : evidence(root.id) || 1
     const queue = [root.id]
     for (const id of queue) {
       const a = first(id)
@@ -688,7 +709,7 @@ export function senses(scene: Scene, run: Run): Record<string, number> {
       const e = { x: axis.x * out[id], y: axis.y * out[id] }
       const visit = (other: string, sign: (t: Vec) => number) => {
         if (out[other]) return
-        out[other] = Math.sign(sign(axisOf(scene, other, first(other)))) || 1
+        out[other] = isWedge(scene.blocks.find(b => b.id === other)!) ? 1 : Math.sign(sign(axisOf(scene, other, first(other)))) || 1
         queue.push(other)
       }
       for (const l of scene.strings) {
@@ -730,7 +751,8 @@ export function energies(scene: Scene, run: Run) {
     }
     for (const spring of scene.springs) {
       const a = centre(spring.a), b = spring.b ? centre(spring.b) : spring
-      u += 0.5 * spring.k * (Math.hypot(a.x - b.x, a.y - b.y) - spring.L0) ** 2
+      const eq = springEq(spring)
+      u += 0.5 * eq.k * (Math.hypot(a.x - b.x, a.y - b.y) - eq.L0) ** 2
     }
     K.push(k)
     U.push(u)

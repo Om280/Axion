@@ -7,12 +7,12 @@ import ModuleSelect from './ModuleSelect.tsx'
 import Select from './Select.tsx'
 import Trail from './Trail.tsx'
 import { energies,
-  alongPath, axisOf, baseOf, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
+  alongPath, axisOf, baseOf, springEq, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
   isWedge, type Block, type Rigid, type Sample, type Scene, type Shape, type Surface, type Pulley, type Vec, type Wall,
 } from './physics.ts'
 import { bodyEnergy, isRound, simulateBodies, startPose, type RSample } from './rigid.ts'
 import { pinchView } from './pinch.ts'
-import { anchorSpring, anchorString, dropRigid, emptyScene, EXAMPLES, newBlock, newRigid, newWedge, placeRigid, parseScene, placeBlock, placePulley, placeSurface, syncAnchors, uid, VAR_RANGE, withValues } from './scene.ts'
+import { anchorSpring, anchorString, dropRigid, emptyScene, EXAMPLES, newBlock, newRigid, newWedge, placeRigid, parseScene, placeBlock, placePulley, placeSurface, syncAnchors, tieSeries, tieTarget, uid, VAR_RANGE, withValues } from './scene.ts'
 import { nudge } from './lab.ts'
 import { GraphsToggle, maskTree, Pace, step, usePace, SelectTag } from './view.tsx'
 import { appliedColor, blockName, bodyName, COLORS, massSymbol, symbolOf, blockColor } from './symbols.ts'
@@ -124,6 +124,8 @@ export default function App() {
   const [ghost, setGhost] = useState<Ghost | null>(null)
   /** string or spring being tied: the picks made so far */
   const [tying, setTying] = useState<{ kind: 'string' | 'spring'; a?: string; over?: string } | null>(null)
+  /** where the pointer is (in the world) while the second end of a spring or string is being chosen */
+  const [aim, setAim] = useState<Vec | null>(null)
   const [message, setMessage] = useState(initial.problem)
   const svg = useRef<SVGSVGElement>(null)
   const file = useRef<HTMLInputElement>(null)
@@ -186,7 +188,7 @@ export default function App() {
 
   const patchBlock = (id: string, p: Partial<Block>) => edit(s => ({ ...s, blocks: s.blocks.map(b => (b.id === id ? { ...b, ...p } : b)) }))
   const patchBody = (id: string, p: Partial<Rigid>) => edit(s => ({ ...s, bodies: s.bodies?.map(b => (b.id === id ? { ...b, ...p } : b)) }))
-  const patchSurface = (id: string, p: Partial<Surface>) => edit(s => ({
+  const patchSurface = (id: string, p: Partial<Surface>) => edit(s => syncAnchors({
     ...s,
     surfaces: s.surfaces.map(x => (x.id === id ? { ...x, ...p } : x)),
     blocks: s.blocks.map(b => (b.surf === id && p.len ? { ...b, s: Math.min(b.s, p.len) } : b)),
@@ -324,6 +326,12 @@ export default function App() {
     const r = svg.current!.getBoundingClientRect()
     return e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
   }
+  useEffect(() => {
+    if (!tying?.a) return
+    const follow = (e: PointerEvent) => setAim(inside(e) ? world(e) : null)
+    window.addEventListener('pointermove', follow)
+    return () => { window.removeEventListener('pointermove', follow); setAim(null) }
+  }, [tying?.a])
   const drag = (move: (e: PointerEvent) => void, up?: (e: PointerEvent) => void) => {
     // only the finger that began the press moves it, and not once a pinch has taken over
     const id = lastDown.current
@@ -422,9 +430,19 @@ export default function App() {
     return true
   }
 
+  /** while tying, a press fixes the far end: a mouse at once, a finger where it is lifted, so the preview can follow it */
+  const endAt = (e: ReactPointerEvent) => {
+    if (!tying?.a) return false
+    e.stopPropagation()
+    if (e.pointerType !== 'touch') return fixEnd(world(e))
+    setAim(world(e))
+    drag(ev => setAim(world(ev)), ev => { if (inside(ev)) fixEnd(world(ev)) })
+    return true
+  }
+
   /** a press on empty canvas fixes a spring's far end, pans on drag, or deselects */
   const emptyDown = (e: ReactPointerEvent) => {
-    if (tying?.a && fixEnd(world(e))) return
+    if (endAt(e)) return
 
     const from = { x: e.clientX, y: e.clientY }
     const start = view
@@ -484,12 +502,12 @@ export default function App() {
     })
   }
   const surfaceDown = (e: ReactPointerEvent, s: Surface) =>
-    dragObject(e, s.id, (dx, dy) => {
+    endAt(e) || dragObject(e, s.id, (dx, dy) => {
       const { x, y } = placeSurface(scene, s, s.x + dx, s.y + dy)
       patchSurface(s.id, { x, y })
     })
   const wallDown = (e: ReactPointerEvent, w: Wall) => {
-    if (tying?.a) { e.stopPropagation(); fixEnd(world(e)); return }
+    if (endAt(e)) return
     dragObject(e, w.id, (dx, dy) => {
       patchWall(w.id, { x: Math.max(-50, Math.min(50, round(w.x + dx, 0.25))), y: Math.max(0, Math.min(50, round(w.y + dy, 0.25))) })
     })
@@ -612,7 +630,7 @@ export default function App() {
   const surfAngle = block && resting ? frameAngle(scene, block) : undefined
   const alongName = surfAngle === undefined ? (hanging ? 'up +' : 'right +') : surfAngle > 0 ? 'up-slope +' : surfAngle < 0 ? 'down-slope +' : 'right +'
   const hint = tying && (!tying.a ? `${tying.kind === 'string' ? 'String' : 'Spring'}: click the first block.`
-    : tying.kind === 'spring' ? 'Click a second block, or a wall or empty space to fix the other end.'
+    : tying.kind === 'spring' ? 'Click a second block, a wall, surface or empty space to fix the other end, or a spring at this block to join it in series. Esc cancels.'
     : tying.over ? 'Now click the second block, or a wall to tie the other end.' : 'Click a pulley to pass over it, a second block, or a wall to tie the other end.')
 
   return (
@@ -664,7 +682,19 @@ export default function App() {
         <Canvas scene={scene} poses={poses} selected={selected} group={group} ghost={ghost} svgRef={svg} hl={hl}
           bposes={bposes} onBodyDown={bodyDown} onBlockDown={blockDown} onSurfaceDown={surfaceDown} onWallDown={wallDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
           onStringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
-          onSpringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
+          tie={tying?.a && aim ? { a: tying.a, kind: tying.kind, ...tieTarget(scene, scene.blocks.find(b => b.id === tying.a)!, aim, tying.kind) } : null}
+          onSpringDown={(e, id) => {
+            e.stopPropagation()
+            if (tying?.kind === 'spring' && tying.a) {
+              // tying onto a spring that ends at the same block joins them in series
+              const old = scene.springs.find(k => k.id === id)!
+              const chain = tieSeries(scene, scene.blocks.find(b => b.id === tying.a)!, old)
+              if (!chain) { endAt(e); return }
+              edit(s => ({ ...s, springs: s.springs.map(k => (k.id === id ? chain : k)) }))
+              setTying(null)
+            }
+            setSelected(id)
+          }}
           onEmptyDown={emptyDown} view={view} impacts={run.impacts} t={t} />
         <Trail off={playing || !!ghost} />
         <SelectTag label={rigid ? bodyName(scene, rigid.id) : block ? `${isWedge(block) ? 'Wedge' : 'Block'} ${scene.blocks.length > 1 ? blockName(scene, block.id) : ''}`.trim() : surface ? 'Surface' : wall ? (wall.angle === 0 && wall.side === -1 ? 'Ceiling' : 'Wall') : pulley ? 'Pulley' : spring ? 'Spring' : link ? 'String' : null} />
@@ -822,6 +852,14 @@ export default function App() {
               return <>
                 <Field label="k" unit="N/m" min={0.1} max={2000} step={5} value={spring.k} onChange={k => set({ k })} />
                 <Field label="natural" unit="m" min={0.05} max={20} step={0.1} value={spring.L0} onChange={L0 => set({ L0 })} />
+                {spring.series
+                  ? <>
+                    <Field label="k in series" unit="N/m" min={0.1} max={2000} step={5} value={spring.series.k} onChange={k => set({ series: { ...spring.series!, k } })} />
+                    <Field label="natural" unit="m" min={0.05} max={20} step={0.1} value={spring.series.L0} onChange={L0 => set({ series: { ...spring.series!, L0 } })} />
+                    <p>Two springs in series, joined at a massless knot (the dot): they carry the same tension, so together k = k₁k₂/(k₁ + k₂) = {springEq(spring).k.toFixed(2)} N/m. The first pair of fields is the spring next to the block.</p>
+                    <button onClick={() => set({ series: undefined })}>Remove the second spring</button>
+                  </>
+                  : <button onClick={() => set({ series: { k: spring.k, L0: spring.L0 } })}>Add a spring in series</button>}
                 <p>Light and ideal. A natural length different from the drawn one starts it stretched or compressed.</p>
               </>
             })()}

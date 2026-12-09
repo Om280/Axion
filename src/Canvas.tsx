@@ -1,6 +1,6 @@
 import type { PointerEvent, Ref } from 'react'
 import {
-  baseOf, BH, centreAt, falls, fixedEnd, frameAngle, G, isWedge, PULLEY_R, pointAt, rad, stringGeometry, wallNormal, wallPoint, wedgeHeight, worldForces,
+  baseOf, BH, centreAt, centroidOf, falls, fixedEnd, frameAngle, G, isWedge, knotAt, PULLEY_R, pointAt, rad, stringGeometry, wallNormal, wallPoint, wedgeHeight, worldForces,
   type Block, type Impact, type Pulley, type Rigid, type Sample, type Scene, type Surface, type Vec, type Wall,
 } from './physics.ts'
 import { isRound, offsetPoint, pivotOf, refAngle, startPose, type RSample } from './rigid.ts'
@@ -85,6 +85,8 @@ function Wheel({ p, selected, onDown }: { p: Pulley; selected: boolean; onDown?:
   )
 }
 
+/** a spring or string being tied: from block `a` to where the pointer would tie it, with what it would snap to */
+export type Tie = { a: string; kind: 'string' | 'spring'; to: Vec; block?: string; spring?: string; fixed?: boolean }
 export type Ghost = { block?: Block; surface?: Surface; pulley?: Pulley; body?: Rigid; wall?: Wall }
 type Props = {
   scene: Scene
@@ -93,6 +95,7 @@ type Props = {
   /** blocks whose free-body diagrams are shown */
   group: string[]
   ghost: Ghost | null
+  tie?: Tie | null
   svgRef: Ref<SVGSVGElement>
   hl: string | null
   onBlockDown: (e: PointerEvent, b: Block) => void
@@ -175,6 +178,8 @@ function coil(a: Vec, b: Vec) {
 export default function Canvas(props: Props) {
   const { scene, poses, selected, group, ghost, svgRef, hl } = props
   const centre = (id: string) => centreAt(poses[id], poses[id].angle)
+  /** where a block is labelled and its arrows start: a wedge's centroid, otherwise its middle */
+  const drawAt = (id: string) => centroidOf(scene.blocks.find(b => b.id === id)!, poses[id], poses[id].angle)
   const rect = (c: Vec, angle: number, width: number, cls: string, b?: Block) => {
     const p = screen(c)
     if (b && isWedge(b)) {
@@ -192,7 +197,7 @@ export default function Canvas(props: Props) {
     const b = scene.blocks.find(b => b.id === id)!
     const p = poses[id]
     const angle = p.angle
-    const c = screen(centre(id))
+    const c = screen(drawAt(id))
     const k = pxPerNewton(b)
     const vec = (mag: number, deg: number) => ({ dx: mag * k * Math.cos(rad(deg)), dy: -mag * k * Math.sin(rad(deg)) })
     const main = id === selected
@@ -222,7 +227,7 @@ export default function Canvas(props: Props) {
         {p.forces.map(f => {
           const [label, sub] = symbolOf(scene, id, f)
           // friction acts at the contact face: the bottom, or the top for a block resting on this one
-          const face = f.key.startsWith('f:') ? { x: 2 * c.x - screen(p).x, y: 2 * c.y - screen(p).y } : screen(p)
+          const face = f.key.startsWith('f:') ? { x: 2 * screen(centre(id)).x - screen(p).x, y: 2 * screen(centre(id)).y - screen(p).y } : screen(p)
           const from = f.kind === 'friction' ? face : f.kind === 'applied' ? origin(f) : c
           const on = lit(f.key) || (f.kind === 'gravity' && !components && (lit('gs') || lit('gc')))
           return <Arrow key={f.key} from={from} dx={f.fx * k} dy={-f.fy * k} color={colorOf(scene, f)} label={label} sub={sub} on={on} />
@@ -284,21 +289,25 @@ export default function Canvas(props: Props) {
         )
       })}
       {scene.springs.map(k => {
-        const d = coil(screen(centre(k.a)), screen(k.b ? centre(k.b) : k))
+        const [A, B] = [centre(k.a), k.b ? centre(k.b) : k]
+        // two springs in series: a coil each side of the massless knot
+        const knot = k.series ? knotAt(k, A, B) : null
+        const d = knot ? coil(screen(A), screen(knot)) + coil(screen(knot), screen(B)) : coil(screen(A), screen(B))
         return (
           <g key={k.id} className="grab" data-sel={selected === k.id || undefined} onPointerDown={e => props.onSpringDown(e, k.id)}>
             <path d={d} fill="none" stroke={selected === k.id ? '#A9C7F5' : '#CFCABF'} strokeWidth={selected === k.id ? 3 : 1.5} />
             <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
             {!k.b && <Anchor at={screen(k)} />}
+            {knot && <circle cx={screen(knot).x} cy={screen(knot).y} r={4} fill="#EDEAE3" />}
           </g>
         )
       })}
       {scene.blocks.map(b => {
-        const c = screen(centre(b.id))
+        const c = screen(drawAt(b.id))
         return (
           <g key={b.id} className={blockColor(scene, b.id) ? 'grab tinted' : 'grab'} style={{ color: blockColor(scene, b.id) }} data-sel={selected === b.id || undefined} onPointerDown={e => props.onBlockDown(e, b)}>
             {rect(centre(b.id), poses[b.id].angle, b.w, selected === b.id ? 'block on' : 'block', b)}
-            {scene.blocks.length > 1 && <text className="name" x={isWedge(b) ? c.x - (b.wedge! > 0 ? 18 : -10) : c.x - (b.w / 2) * PPM + 12} y={isWedge(b) ? c.y + 14 : c.y - 8}>{blockName(scene, b.id)}</text>}
+            {scene.blocks.length > 1 && <text className="name" x={isWedge(b) ? c.x - 5 : c.x - (b.w / 2) * PPM + 12} y={isWedge(b) ? c.y + 4 : screen(centre(b.id)).y - 8}>{blockName(scene, b.id)}</text>}
           </g>
         )
       })}
@@ -346,11 +355,27 @@ export default function Canvas(props: Props) {
         .filter(f => f.at !== null && f.mag > 0 && (props.t === 0 ? selected === b.id : props.t >= f.at && props.t < f.at + 0.4))
         .map(f => {
           const [label, sub] = symbolOf(scene, b.id, { kind: 'applied', key: f.id })
-          const c = screen(centre(b.id))
+          const c = screen(drawAt(b.id))
           const len = Math.min(140, 30 + f.mag * 6)
           const dx = len * Math.cos(rad(f.angle)), dy = -len * Math.sin(rad(f.angle))
           return <Arrow key={f.id} from={{ x: c.x - dx, y: c.y - dy }} dx={dx} dy={dy} color={appliedColor(scene, f.id)} dash="2 4" label={label} sub={sub} />
         }))}
+      {props.tie && (() => {
+        const { tie } = props
+        const from = centre(tie.a), at = screen(tie.to), hit = tie.block ? screen(centre(tie.block)) : null
+        const d = tie.kind === 'spring' ? coil(screen(from), at) : `M${screen(from).x} ${screen(from).y}L${at.x} ${at.y}`
+        return (
+          <g className="tie">
+            <path d={d} />
+            {hit && <circle cx={hit.x} cy={hit.y} r={Math.max(scene.blocks.find(b => b.id === tie.block)!.w / 2, 0.4) * PPM + 8} />}
+            {tie.fixed && <rect x={at.x - 8} y={at.y - 8} width={16} height={16} />}
+            {tie.spring && (() => {
+              const k = scene.springs.find(k => k.id === tie.spring)!
+              return <path d={`M${screen(centre(k.a)).x} ${screen(centre(k.a)).y}L${screen(k.b ? centre(k.b) : k).x} ${screen(k.b ? centre(k.b) : k).y}`} className="hit" />
+            })()}
+          </g>
+        )
+      })()}
       {ghost?.surface && <g className="ghost"><SurfaceShape s={ghost.surface} selected /></g>}
       {ghost?.body && (() => {
         const q = startPose(scene, ghost.body)
