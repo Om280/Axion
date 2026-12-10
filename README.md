@@ -76,3 +76,4 @@ Each experiment states its model on screen. The common ones: ideal strings, spri
 - `src/lab.ts` what an experiment is, `src/Lab.tsx` the page that shows one
 - `src/Shell.tsx` what the builders share
 - `src/modules.ts` the list of sections
+
