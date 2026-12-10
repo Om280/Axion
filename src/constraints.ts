@@ -18,7 +18,8 @@ export function constraintLines(scene: Scene, ids: string[], poses: Record<strin
   const out: Line[] = []
   let unknowns = 0
 
-  const strings = scene.strings.filter(l => ids.includes(l.a) || (l.b !== null && ids.includes(l.b)))
+  // a string ending on a rotating body is written with that body's equations
+  const strings = scene.strings.filter(l => (ids.includes(l.a) || (l.b !== null && ids.includes(l.b))) && poses[l.a] && (l.b === null || poses[l.b]))
   strings.forEach(l => {
     const label = scene.strings.length > 1 ? ` ${scene.strings.findIndex(x => x.id === l.id) + 1}` : ''
     const g = stringGeometry(scene, l, centre(l.a), l.b ? centre(l.b) : fixedEnd(l))

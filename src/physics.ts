@@ -40,9 +40,9 @@ export type Block = {
 }
 /** a fixed end held on a wall, a surface or the ground (id says which): d is the distance along it from its start */
 export type Anchor = { id: string; d: number }
-/** b is another block, or null for an end fixed at (x, y), which follows its wall or surface when there is one.
+/** a and b may also be rotating bodies: d is then where end a holds (see attachAt in rigid.ts). b is another block, or null for an end fixed at (x, y), which follows its wall or surface when there is one.
  * series: a second, massless-knotted spring between this one and its far end (k, L0 are the one next to block a). */
-export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number; wall?: Anchor; series?: { k: number; L0: number } }
+export type Spring = { id: string; a: string; b: string | null; x: number; y: number; k: number; L0: number; wall?: Anchor; series?: { k: number; L0: number }; d?: number }
 /** the single spring a chain of two in series acts as: 1/k = 1/k1 + 1/k2, natural lengths add */
 export const springEq = (s: Pick<Spring, 'k' | 'L0' | 'series'>) =>
   s.series ? { k: (s.k * s.series.k) / (s.k + s.series.k), L0: s.L0 + s.series.L0 } : { k: s.k, L0: s.L0 }
@@ -56,9 +56,10 @@ export const wedgeHeight = (b: Block) => b.w * Math.abs(Math.tan(rad(b.wedge ?? 
 export const faceHalf = (b: Block) => (isWedge(b) ? b.w / (2 * Math.cos(rad(b.wedge!))) : b.w / 2)
 /** mass is for a uniform disc wheel; absent or 0 is an ideal massless pulley */
 export type Pulley = { id: string; x: number; y: number; mass?: number }
-/** movable: block a hangs from a light movable pulley, so two lengths of string hold it (over a fixed pulley only).
+/** a or b may be a rotating body, end a held at d (see attachAt in rigid.ts).
+ * movable: block a hangs from a light movable pulley, so two lengths of string hold it (over a fixed pulley only).
  * b === null ties the string to a fixed point (x, y), which follows its wall when there is one. */
-export type Link = { id: string; a: string; b: string | null; over: string | null; movable?: boolean; x?: number; y?: number; wall?: Anchor }
+export type Link = { id: string; a: string; b: string | null; over: string | null; movable?: boolean; x?: number; y?: number; wall?: Anchor; d?: number }
 export const falls = (l: Link) => (l.movable && l.over ? 2 : 1)
 /** I/R² of a pulley wheel */
 export const wheelMass = (scene: Scene, id: string | null) => (scene.pulleys.find(p => p.id === id)?.mass ?? 0) / 2
@@ -79,7 +80,7 @@ export type Scene = {
   surfaces: Surface[]; blocks: Block[]; pulleys: Pulley[]; strings: Link[]; springs: Spring[]
   /** fixed walls and ceilings: blocks collide with them (restitution e), rest against them and rub on them */
   walls?: Wall[]
-  /** rotating bodies: each its own system, not tied to blocks, strings or springs (see rigid.ts) */
+  /** rotating bodies, solved with the blocks: they touch them, the walls and each other, and strings and springs may end on them (see rigid.ts) */
   bodies?: Rigid[]
 }
 
@@ -194,16 +195,45 @@ export function startMotion(scene: Scene, b: Block) {
   return { axis: { x: 1, y: 0 }, speed: b.v0, vx: b.v0, vy: b.vy0 }
 }
 
-type State = {
+export type State = {
   b: Block; x: number; y: number; vx: number; vy: number
   surf: string | null; on: string | null; offset: number; angle: number; done: boolean; out: Sample[]
+}
+/** a block's velocity while a step is being solved */
+export type Holder = { s: State; vx: number; vy: number; forces: Acting[] }
+/** rotating bodies solved in the same step as the blocks (see rigid.ts) */
+export type World = {
+  /** true while some body is still moving in the run; stop ends the whole run */
+  alive(): boolean
+  stop: boolean
+  /** before step i: impulses, steady forces and contacts, with the blocks where they are now */
+  prepare(i: number, live: State[]): void
+  /** steady forces bodies put on a block (springs) */
+  forces(id: string): Acting[]
+  /** start of a solve: the blocks' velocities, shared with the body rows */
+  begin(blocks: Holder[]): void
+  /** one Gauss-Seidel pass over the body rows: the largest impulse change */
+  iterate(): number
+  /** true if static friction on a body gave way: solve again */
+  broke(): boolean
+  /** records the forces bodies put on blocks */
+  finish(add: (o: Holder, key: string, kind: Kind, d: Vec, j: number) => void): void
+  /** moves the bodies on one step */
+  advance(i: number): void
+}
+
+/** the scene without the strings and springs that end on a rotating body (those are the bodies' to solve) */
+export function blockOnly(scene: Scene): Scene {
+  const ids = new Set(scene.blocks.map(b => b.id))
+  const ok = (o: { a: string; b: string | null }) => ids.has(o.a) && (o.b === null || ids.has(o.b))
+  return scene.strings.every(ok) && scene.springs.every(ok) ? scene : { ...scene, strings: scene.strings.filter(ok), springs: scene.springs.filter(ok) }
 }
 
 /**
  * One time step for every live block: returns the new velocities and records the forces.
  * With `kicks`, it instead resolves instantaneous impulses: no time passes, so steady forces do nothing.
  */
-function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<string, Wheel>, time: number, kicks?: Map<State, Vec>) {
+function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<string, Wheel>, time: number, kicks?: Map<State, Vec>, world?: World) {
   const slipping = new Set<State>()
   for (;;) {
     const bodies = live.map(s => {
@@ -229,6 +259,7 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
           const pull = length > 1e-9 ? (eq.k * (length - eq.L0)) / length : 0
           forces.push({ key: k.id, kind: 'spring', fx: pull * (to.x - from.x), fy: pull * (to.y - from.y) })
         }
+        if (world) forces.push(...world.forces(s.b.id))
       }
       const kick = kicks?.get(s) ?? { x: 0, y: 0 }
       const vx = s.vx + (DT * forces.reduce((sum, f) => sum + f.fx, 0) + kick.x) / s.b.mass
@@ -307,6 +338,7 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
     }))
     const wallMu = (c: (typeof touchingWalls)[number]) => (scene.smooth ? 0 : c.atRest && !slipping.has(c.o.s) ? c.o.s.b.mus : c.o.s.b.muk)
 
+    world?.begin(bodies)
     const impulses = () => [...bodies.flatMap(o => [o.jn, o.jf, o.jd]), ...strings.flatMap(c => [c.j, c.jb]), ...contacts.map(c => c.j), ...touchingWalls.flatMap(c => [c.jn, c.jf])]
     for (let it = 0; it < ITERATIONS; it++) {
       const before = impulses()
@@ -372,15 +404,17 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
         push(c.o, c.t, jf - c.jf)
         c.jf = jf
       }
+      const moved = world ? world.iterate() : 0
       // stop once no impulse is still changing
-      if (impulses().every((j, i) => Math.abs(j - before[i]) < 1e-10)) break
+      if (moved < 1e-13 && impulses().every((j, i) => Math.abs(j - before[i]) < 1e-10)) break
     }
 
     // a block that broke free of static friction slides with kinetic friction: solve again
     const broke = bodies.filter(o =>
       o.atRest && !slipping.has(o.s) && o.s.b.accel === null && o.mu > o.s.b.muk && Math.abs(slide(o, o.t)) > 1e-7)
     const brokeWall = touchingWalls.filter(c => c.atRest && !slipping.has(c.o.s) && c.mu > c.o.s.b.muk && Math.abs(c.o.vx * c.t.x + c.o.vy * c.t.y) > 1e-7)
-    if (broke.length || brokeWall.length) {
+    const bodyBroke = world?.broke() ?? false
+    if (broke.length || brokeWall.length || bodyBroke) {
       broke.forEach(o => slipping.add(o.s))
       brokeWall.forEach(c => slipping.add(c.o.s))
       continue
@@ -416,6 +450,7 @@ function solve(scene: Scene, live: State[], lengths: number[], wheels: Map<strin
       add(c.high, c.low.s.b.id, 'contact', c.t, c.j)
       add(c.low, c.high.s.b.id, 'contact', c.t, -c.j)
     }
+    world?.finish((o, key, kind, d, j) => add(o as Body, key, kind, d, j))
     return bodies
   }
 }
@@ -576,7 +611,9 @@ function move(scene: Scene, bodies: Bodies) {
   }
 }
 
-export function simulate(scene: Scene): Run {
+/** world: rotating bodies stepped and solved together with the blocks */
+export function simulate(full: Scene, world?: World): Run {
+  const scene = blockOnly(full)
   const states: State[] = scene.blocks.map(b => {
     const { vx, vy } = startMotion(scene, b)
     return {
@@ -608,7 +645,7 @@ export function simulate(scene: Scene): Run {
   const longest = scene.time ?? MAX_T
   for (let i = 0; i <= longest / DT; i++) {
     const live = states.filter(s => !s.done)
-    if (!live.length) break
+    if ((!live.length && !world?.alive()) || world?.stop) break
     // a block whose support has left the run is on its own
     for (const s of live) if (s.on && !live.some(o => o.b.id === s.on)) s.on = null
 
@@ -632,8 +669,9 @@ export function simulate(scene: Scene): Run {
       impacts.push(impact)
     }
 
+    world?.prepare(i, live)
     wheelEnergy.push(scene.strings.reduce((sum, l) => sum + 0.5 * wheelMass(scene, l.over) * (wheels.get(l.id)?.u ?? 0) ** 2, 0))
-    const bodies = solve(scene, live, lengths, wheels, i * DT)
+    const bodies = solve(scene, live, lengths, wheels, i * DT, undefined, world)
     for (const o of bodies) {
       const s = o.s
       const sum = (k: 'fx' | 'fy') => o.forces.reduce((t, f) => t + f[k], 0) / s.b.mass
@@ -648,6 +686,7 @@ export function simulate(scene: Scene): Run {
       if (i === 0 && s.b.accel !== null && Math.abs(o.vx * o.t.x + o.vy * o.t.y - (startMotion(scene, s.b).speed + s.b.accel * DT)) > 1e-4) conflict = true
     }
     move(scene, bodies)
+    world?.advance(i)
     for (const s of live) {
       const c = centreAt(s, s.angle)
       const atPulley = scene.strings.some(l => (l.a === s.b.id || l.b === s.b.id) &&
@@ -687,7 +726,8 @@ export const directionName = (axis: Vec, d: number) => {
  * +1 or -1 per block, fixed for a run. Blocks joined by a string or in contact get matching
  * senses, so their accelerations read a_A = a_B.
  */
-export function senses(scene: Scene, run: Run): Record<string, number> {
+export function senses(full: Scene, run: Run): Record<string, number> {
+  const scene = blockOnly(full)
   const out: Record<string, number> = {}
   const first = (id: string) => run.samples[id][0]
   const evidence = (id: string) => {
@@ -708,7 +748,8 @@ export function senses(scene: Scene, run: Run): Record<string, number> {
       const axis = axisOf(scene, id, a)
       const e = { x: axis.x * out[id], y: axis.y * out[id] }
       const visit = (other: string, sign: (t: Vec) => number) => {
-        if (out[other]) return
+        // a rotating body touching it has no sense of its own
+        if (out[other] || !run.samples[other]) return
         out[other] = isWedge(scene.blocks.find(b => b.id === other)!) ? 1 : Math.sign(sign(axisOf(scene, other, first(other)))) || 1
         queue.push(other)
       }
@@ -737,7 +778,8 @@ export function alongPath(scene: Scene, id: string, r: Sample[], d: number) {
 }
 
 /** kinetic energy, potential energy (gravity from the ground, plus springs) and their sum, per time step */
-export function energies(scene: Scene, run: Run) {
+export function energies(full: Scene, run: Run) {
+  const scene = blockOnly(full)
   const n = Math.max(1, ...scene.blocks.map(b => run.samples[b.id].length))
   const K: number[] = [], U: number[] = []
   for (let i = 0; i < n; i++) {

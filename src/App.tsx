@@ -7,12 +7,12 @@ import ModuleSelect from './ModuleSelect.tsx'
 import Select from './Select.tsx'
 import Trail from './Trail.tsx'
 import { energies,
-  alongPath, axisOf, baseOf, springEq, BH, centreAt, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf, simulate,
+  alongPath, axisOf, baseOf, springEq, BH, directionName, frameAngle, pointAt, sampleIndex, sampleTime, senses as sensesOf,
   isWedge, type Block, type Rigid, type Sample, type Scene, type Shape, type Surface, type Pulley, type Vec, type Wall,
 } from './physics.ts'
-import { bodyEnergy, isRound, simulateBodies, startPose, type RSample } from './rigid.ts'
+import { bodyEnergy, isRound, simulateWorld, startPose, type RSample } from './rigid.ts'
 import { pinchView } from './pinch.ts'
-import { anchorSpring, anchorString, dropRigid, emptyScene, EXAMPLES, newBlock, newRigid, newWedge, placeRigid, parseScene, placeBlock, placePulley, placeSurface, syncAnchors, tieSeries, tieTarget, uid, VAR_RANGE, withValues } from './scene.ts'
+import { anchorSpring, anchorString, dropRigid, middleOf, emptyScene, EXAMPLES, newBlock, newRigid, newWedge, placeRigid, parseScene, placeBlock, placePulley, placeSurface, syncAnchors, tieSeries, tieTarget, uid, VAR_RANGE, withValues } from './scene.ts'
 import { nudge } from './lab.ts'
 import { GraphsToggle, maskTree, Pace, step, usePace, SelectTag } from './view.tsx'
 import { appliedColor, blockName, bodyName, COLORS, massSymbol, symbolOf, blockColor } from './symbols.ts'
@@ -135,10 +135,9 @@ export default function App() {
   const lastDown = useRef(-1)
   const pinched = useRef(false)
   const lastEdit = useRef(0)
-  const run = useMemo(() => simulate(scene), [scene])
+  // blocks and rotating bodies are stepped together: they touch, and strings and springs join them
+  const { run, bodies: brun } = useMemo(() => simulateWorld(scene), [scene])
   const energy = useMemo(() => energies(scene, run), [scene, run])
-  // rotating bodies are their own system: simulated apart from the blocks
-  const brun = useMemo(() => simulateBodies(scene), [scene])
   const duration = scene.bodies?.length ? Math.max(run.duration, brun.duration) : run.duration
   const senses = useMemo(() => sensesOf(scene, run), [scene, run])
   // with variables, two more runs show what depends on them: one at the starting values, one with them moved
@@ -146,7 +145,8 @@ export default function App() {
     if (!scene.vars) return null
     const start = withValues(scene, key => scene.vars![key])
     const probe = withValues(scene, (_, field, now) => nudge(now, VAR_RANGE[field][0], VAR_RANGE[field][1]))
-    return { start, probe, startRun: simulate(start), probeRun: simulate(probe), startBodies: simulateBodies(start), probeBodies: simulateBodies(probe) }
+    const [a, b] = [simulateWorld(start), simulateWorld(probe)]
+    return { start, probe, startRun: a.run, probeRun: b.run, startBodies: a.bodies, probeBodies: b.bodies }
   }, [scene])
   const pace = usePace()
 
@@ -399,10 +399,7 @@ export default function App() {
         edit(s => ({ ...s, strings: [...s.strings, link] }))
         setSelected(id)
       } else {
-        const [from, to] = [a, id].map(i => {
-          const b = scene.blocks.find(b => b.id === i)!
-          return centreAt(baseOf(scene, b), frameAngle(scene, b))
-        })
+        const [from, to] = [a, id].map(i => middleOf(scene, scene.blocks.find(b => b.id === i) ?? scene.bodies!.find(b => b.id === i)!))
         const spring = { id: uid(), a, b: id, x: 0, y: 0, k: 20, L0: Math.min(20, Math.max(0.05, Math.hypot(to.x - from.x, to.y - from.y))) }
         edit(s => ({ ...s, springs: [...s.springs, spring] }))
         setSelected(spring.id)
@@ -415,7 +412,7 @@ export default function App() {
   /** while tying, a press on a wall or empty space ties the second end of a spring or string there; true if it did */
   const fixEnd = (p: Vec) => {
     if (!tying?.a) return false
-    const a = scene.blocks.find(b => b.id === tying.a)!
+    const a = scene.blocks.find(b => b.id === tying.a) ?? scene.bodies!.find(b => b.id === tying.a)!
     lastEdit.current = 0
     if (tying.kind === 'spring') {
       const spring = anchorSpring(scene, a, p)
@@ -495,6 +492,7 @@ export default function App() {
     })
   }
   const bodyDown = (e: ReactPointerEvent, b: Rigid) => {
+    if (pick('block', b.id)) return e.stopPropagation()
     const from = startPose(scene, b)
     dragObject(e, b.id, (dx, dy) => {
       const next = placeRigid(scene, b, { x: from.x + dx, y: from.y + dy })
@@ -562,6 +560,8 @@ export default function App() {
   const link = scene.strings.find(l => l.id === selected)
   const spring = scene.springs.find(k => k.id === selected)
   const group = block ? groupOf(scene, poses, block.id) : []
+  /** a string or spring end on a rotating body can be held away from its centre */
+  const heldOn = (id: string | null) => !!scene.bodies?.some(b => b.id === id)
 
   let graphs: ReactNode = <p className="empty">Select a block or a rotating body to see its graphs.</p>
   if (rigid) {
@@ -682,13 +682,13 @@ export default function App() {
         <Canvas scene={scene} poses={poses} selected={selected} group={group} ghost={ghost} svgRef={svg} hl={hl}
           bposes={bposes} onBodyDown={bodyDown} onBlockDown={blockDown} onSurfaceDown={surfaceDown} onWallDown={wallDown} onPulleyDown={pulleyDown} onForceDown={forceDown}
           onStringDown={(e, id) => { e.stopPropagation(); setSelected(id) }}
-          tie={tying?.a && aim ? { a: tying.a, kind: tying.kind, ...tieTarget(scene, scene.blocks.find(b => b.id === tying.a)!, aim, tying.kind) } : null}
+          tie={tying?.a && aim ? { a: tying.a, kind: tying.kind, ...tieTarget(scene, scene.blocks.find(b => b.id === tying.a) ?? scene.bodies!.find(b => b.id === tying.a)!, aim, tying.kind) } : null}
           onSpringDown={(e, id) => {
             e.stopPropagation()
             if (tying?.kind === 'spring' && tying.a) {
               // tying onto a spring that ends at the same block joins them in series
               const old = scene.springs.find(k => k.id === id)!
-              const chain = tieSeries(scene, scene.blocks.find(b => b.id === tying.a)!, old)
+              const chain = tieSeries(scene, scene.blocks.find(b => b.id === tying.a) ?? scene.bodies!.find(b => b.id === tying.a)!, old)
               if (!chain) { endAt(e); return }
               edit(s => ({ ...s, springs: s.springs.map(k => (k.id === id ? chain : k)) }))
               setTying(null)
@@ -773,7 +773,7 @@ export default function App() {
                 })}
                 <button onClick={() => { lastEdit.current = 0; patchBody(rigid.id, { forces: [...rigid.forces, { id: uid(), kind: 'force', mag: 5, angle: 0, at: null, d: rigid.shape === 'rod' ? rigid.size / 2 : rigid.size }] }) }}>Add force</button>
                 <button onClick={() => { lastEdit.current = 0; patchBody(rigid.id, { forces: [...rigid.forces, { id: uid(), kind: 'torque', mag: 2, angle: 0, at: null, d: 0 }] }) }}>Add torque</button>
-                <p>Its own system: not tied to blocks, strings or springs. Height is measured from the centre along the surface normal (R is the top), and a rod's offset along the rod. A rod on a surface slides without turning.</p>
+                <p>It rolls, slips, lands and bounces on surfaces, walls, blocks, wedges and other bodies (restitution e, friction μ), and strings and springs can be tied to it. Height is measured from the centre along the surface normal (R is the top), and a rod's offset along the rod. A rod resting on an end can tip over.</p>
               </>
             })()}
             {block && <>
@@ -836,7 +836,9 @@ export default function App() {
               <p>Fixed axle, no friction. Mass 0 is an ideal pulley; otherwise it is a uniform disc. Drop it near the end of a surface to snap.</p>
             </>}
             {link && <>
-              {link.over && link.b && <label className="kind">
+              {heldOn(link.a) && <Field label="held at" unit="m" min={-6} max={6} step={0.05} value={link.d ?? 0}
+                onChange={d => edit(s => ({ ...s, strings: s.strings.map(l => (l.id === link.id ? { ...l, d } : l)) }))} />}
+              {link.over && link.b && !heldOn(link.a) && !heldOn(link.b) && <label className="kind">
                 <span>movable</span>
                 <Select label="Movable pulley" value={link.movable ? link.a ?? '' : ''} options={[{ value: '', label: 'None' }, ...[link.a, link.b].filter((id): id is string => id !== null).map(id => ({ value: id, label: `Pulley on block ${blockName(scene, id)}` }))]}
                   onChange={id => {
@@ -845,13 +847,14 @@ export default function App() {
                       : { id: l.id, over: l.over, a: id === l.b ? l.b! : l.a, b: id === l.b ? l.a : l.b, ...(id ? { movable: true } : {}) })) }))
                   }} />
               </label>}
-              <p>Light and inextensible. A movable pulley is light and hangs the block on two lengths of string; use it on a hanging block.</p>
+              <p>Light and inextensible. A movable pulley is light and hangs the block on two lengths of string; use it on a hanging block.{heldOn(link.a) && ` On a round body, "held at" R winds it on the rim (−R the other side) and 0 ties it to the axle; on a rod it is the distance along it.`}</p>
             </>}
             {spring && (() => {
               const set = (p: Partial<typeof spring>) => edit(s => ({ ...s, springs: s.springs.map(k => (k.id === spring.id ? { ...k, ...p } : k)) }))
               return <>
                 <Field label="k" unit="N/m" min={0.1} max={2000} step={5} value={spring.k} onChange={k => set({ k })} />
                 <Field label="natural" unit="m" min={0.05} max={20} step={0.1} value={spring.L0} onChange={L0 => set({ L0 })} />
+                {heldOn(spring.a) && <Field label="held at" unit="m" min={-6} max={6} step={0.05} value={spring.d ?? 0} onChange={d => set({ d })} />}
                 {spring.series
                   ? <>
                     <Field label="k in series" unit="N/m" min={0.1} max={2000} step={5} value={spring.series.k} onChange={k => set({ series: { ...spring.series!, k } })} />

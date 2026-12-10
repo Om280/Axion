@@ -1,10 +1,10 @@
 import type { PointerEvent, Ref } from 'react'
 import {
-  baseOf, BH, centreAt, centroidOf, falls, fixedEnd, frameAngle, G, isWedge, knotAt, PULLEY_R, pointAt, rad, stringGeometry, wallNormal, wallPoint, wedgeHeight, worldForces,
+  baseOf, BH, centreAt, centroidOf, falls, fixedEnd, frameAngle, G, isWedge, knotAt, PULLEY_R, pointAt, rad, rimPoints, stringGeometry, wallNormal, wallPoint, wedgeHeight, worldForces,
   type Block, type Impact, type Pulley, type Rigid, type Sample, type Scene, type Surface, type Vec, type Wall,
 } from './physics.ts'
-import { isRound, offsetPoint, pivotOf, refAngle, startPose, type RSample } from './rigid.ts'
-import { appliedColor, blockColor, blockName, colorOf, COLORS, symbolOf } from './symbols.ts'
+import { attachAt, isRound, offsetPoint, pivotOf, refAngle, startPose, type RSample } from './rigid.ts'
+import { appliedColor, blockColor, blockName, bodySymbol, colorOf, COLORS, symbolOf } from './symbols.ts'
 
 export const W = 960, H = 640
 const PPM = 80, OX = 40, OY = 540
@@ -178,6 +178,13 @@ function coil(a: Vec, b: Vec) {
 export default function Canvas(props: Props) {
   const { scene, poses, selected, group, ghost, svgRef, hl } = props
   const centre = (id: string) => centreAt(poses[id], poses[id].angle)
+  /** the middle of a block or a rotating body */
+  const middle = (id: string): Vec => (poses[id] ? centre(id) : props.bposes[id])
+  /** where a string or spring holds: a block's middle, or its point d on a body, towards `to` */
+  const holdAt = (id: string, d: number, to: Vec): Vec => {
+    const body = scene.bodies?.find(b => b.id === id)
+    return body ? attachAt(body, props.bposes[id], d, to) : centre(id)
+  }
   /** where a block is labelled and its arrows start: a wedge's centroid, otherwise its middle */
   const drawAt = (id: string) => centroidOf(scene.blocks.find(b => b.id === id)!, poses[id], poses[id].angle)
   const rect = (c: Vec, angle: number, width: number, cls: string, b?: Block) => {
@@ -258,8 +265,9 @@ export default function Canvas(props: Props) {
       {(scene.walls ?? []).map(w => <WallShape key={w.id} w={w} selected={selected === w.id} onDown={e => props.onWallDown(e, w)} />)}
       {scene.pulleys.map(p => <Wheel key={p.id} p={p} selected={selected === p.id} onDown={e => props.onPulleyDown(e, p)} />)}
       {scene.strings.map(l => {
-        const a = centre(l.a), b = l.b ? centre(l.b) : fixedEnd(l)
         const over = scene.pulleys.find(p => p.id === l.over)
+        const b = l.b ? middle(l.b) : fixedEnd(l)
+        const a = holdAt(l.a, l.d ?? 0, over ? rimPoints(over, middle(l.a), b)[0] : b)
         const g = stringGeometry(scene, l, a, b)
         const [A, B, pa, pb] = [a, b, g.pa, g.pb].map(screen)
         let d = `M${A.x} ${A.y}L${B.x} ${B.y}`
@@ -289,7 +297,7 @@ export default function Canvas(props: Props) {
         )
       })}
       {scene.springs.map(k => {
-        const [A, B] = [centre(k.a), k.b ? centre(k.b) : k]
+        const B = k.b ? middle(k.b) : k, A = holdAt(k.a, k.d ?? 0, B)
         // two springs in series: a coil each side of the massless knot
         const knot = k.series ? knotAt(k, A, B) : null
         const d = knot ? coil(screen(A), screen(knot)) + coil(screen(knot), screen(B)) : coil(screen(A), screen(B))
@@ -319,7 +327,6 @@ export default function Canvas(props: Props) {
       {(scene.bodies ?? []).filter(b => b.id === selected).map(b => {
         const p = props.bposes[b.id], c = screen(p), k = Math.min(9, 150 / (b.mass * G))
         const lit = (key: string) => hl === `${b.id}:${key}`
-        const label = (key: string): [string, string] => (key === 'g' ? ['mg', ''] : key === 'N' ? ['N', ''] : key === 'f' ? ['f', ''] : key === 'R' ? ['R', ''] : symbolOf(scene, b.id, { kind: 'applied', key }))
         const motion = (x: number, y: number, scale: number) => {
           const m = Math.hypot(x, y)
           const q = m > 0.05 ? Math.min(m * scale, 120) / m : 0
@@ -329,10 +336,10 @@ export default function Canvas(props: Props) {
         return (
           <g key={b.id}>
             {p.forces.map(f => {
-              const [text, sub] = label(f.key)
+              const [text, sub] = bodySymbol(scene, b.id, f)
               const from = screen({ x: f.px, y: f.py })
               if (f.kind === 'torque') return <Curl key={f.key} at={c} r={(isRound(b) ? b.size * PPM : 40) + 16} ccw={b.forces.find(x => x.id === f.key)!.mag > 0} color={appliedColor(scene, f.key)} label="τ" on={lit(f.key)} />
-              return <Arrow key={f.key} from={from} dx={f.fx * k} dy={-f.fy * k} color={f.kind === 'applied' ? appliedColor(scene, f.key) : COLORS.force} label={text} sub={sub} on={lit(f.key)} />
+              return <Arrow key={f.key} from={from} dx={f.fx * k} dy={-f.fy * k} color={f.kind === 'applied' ? appliedColor(scene, f.key) : f.kind === 'spring' ? '#CFCABF' : COLORS.force} label={text} sub={sub} on={lit(f.key)} />
             })}
             <Arrow from={{ x: c.x, y: top }} {...motion(p.vx, p.vy, 30)} color={COLORS.v} label="v" />
             <Arrow from={{ x: c.x, y: top - 18 }} {...motion(p.ax, p.ay, 40)} color={COLORS.a} label="a" dash="10 3 2 3" />
@@ -362,16 +369,16 @@ export default function Canvas(props: Props) {
         }))}
       {props.tie && (() => {
         const { tie } = props
-        const from = centre(tie.a), at = screen(tie.to), hit = tie.block ? screen(centre(tie.block)) : null
+        const from = middle(tie.a), at = screen(tie.to), hit = tie.block ? screen(middle(tie.block)) : null
         const d = tie.kind === 'spring' ? coil(screen(from), at) : `M${screen(from).x} ${screen(from).y}L${at.x} ${at.y}`
         return (
           <g className="tie">
             <path d={d} />
-            {hit && <circle cx={hit.x} cy={hit.y} r={Math.max(scene.blocks.find(b => b.id === tie.block)!.w / 2, 0.4) * PPM + 8} />}
+            {hit && <circle cx={hit.x} cy={hit.y} r={Math.max((scene.blocks.find(b => b.id === tie.block)?.w ?? 0) / 2, scene.bodies?.find(b => b.id === tie.block)?.size ?? 0, 0.4) * PPM + 8} />}
             {tie.fixed && <rect x={at.x - 8} y={at.y - 8} width={16} height={16} />}
             {tie.spring && (() => {
               const k = scene.springs.find(k => k.id === tie.spring)!
-              return <path d={`M${screen(centre(k.a)).x} ${screen(centre(k.a)).y}L${screen(k.b ? centre(k.b) : k).x} ${screen(k.b ? centre(k.b) : k).y}`} className="hit" />
+              return <path d={`M${screen(middle(k.a)).x} ${screen(middle(k.a)).y}L${screen(k.b ? middle(k.b) : k).x} ${screen(k.b ? middle(k.b) : k).y}`} className="hit" />
             })()}
           </g>
         )

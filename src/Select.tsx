@@ -48,13 +48,15 @@ export default function Select({ value, options, onChange, label, placeholder, c
       if (!list.current?.contains(t) && !button.current?.contains(t)) setOpen(false)
     }
     const close = () => setOpen(false)
+    // the page scrolling moves the button away from the menu; the menu's own scrolling does not
+    const scrolled = (e: Event) => { if (!list.current?.contains(e.target as Node)) setOpen(false) }
     addEventListener('pointerdown', away)
     addEventListener('resize', close)
-    addEventListener('scroll', close, true)
+    addEventListener('scroll', scrolled, true)
     return () => {
       removeEventListener('pointerdown', away)
       removeEventListener('resize', close)
-      removeEventListener('scroll', close, true)
+      removeEventListener('scroll', scrolled, true)
     }
   }, [open])
 

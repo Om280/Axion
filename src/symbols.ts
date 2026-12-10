@@ -46,7 +46,8 @@ export function symbolOf(scene: Scene, blockId: string, f: { kind: Acting['kind'
     case 'friction': return ['f', f.key.startsWith('f:') ? blockName(scene, f.key.slice(2)) : own]
     case 'spring': return ['F', scene.springs.length > 1 ? `s${scene.springs.findIndex(k => k.id === f.key) + 1}` : 's']
     case 'drive': return ['F', `req${own}`]
-    case 'contact': return ['R', [blockName(scene, blockId), blockName(scene, f.key)].sort().join('')]
+    // a rotating body pressing on the block is named by its own name
+    case 'contact': return scene.bodies?.some(b => b.id === f.key) ? ['R', bodyName(scene, f.key)] : ['R', [blockName(scene, blockId), blockName(scene, f.key)].sort().join('')]
     case 'tension': {
       const link = scene.strings.find(l => l.id === f.key)
       const index = scene.strings.length > 1 ? String(scene.strings.findIndex(l => l.id === f.key) + 1) : ''
@@ -62,4 +63,22 @@ export function symbolOf(scene: Scene, blockId: string, f: { kind: Acting['kind'
       return [impulse ? 'J' : 'F', all.length > 1 ? String(all.indexOf(f.key) + 1) : '']
     }
   }
+}
+
+/** what something a rotating body touches is called in a subscript */
+const touchName = (scene: Scene, id: string) =>
+  scene.blocks.some(b => b.id === id) ? blockName(scene, id) : scene.bodies?.some(b => b.id === id) ? bodyName(scene, id)
+    : scene.walls?.some(w => w.id === id) ? 'wall' : 'floor'
+
+/** [symbol, subscript] for a force on a rotating body: N and f for its main contact, N_wall, N_A … for the others */
+export function bodySymbol(scene: Scene, bodyId: string, f: { kind: string; key: string }): [string, string] {
+  if (f.kind === 'gravity') return ['mg', '']
+  if (f.kind === 'hinge') return ['R', '']
+  if (f.kind === 'normal' || f.kind === 'friction') {
+    const other = f.key.includes('@') ? f.key.slice(f.key.indexOf('@') + 1).split('#')[0] : ''
+    return [f.kind === 'normal' ? 'N' : 'f', other && touchName(scene, other) + (f.key.includes('#') ? f.key.split('#')[1] : '')]
+  }
+  if (f.kind === 'tension' || f.kind === 'spring') return symbolOf(scene, bodyId, { kind: f.kind, key: f.key })
+  const [base, sub] = symbolOf(scene, bodyId, { kind: 'applied', key: f.key })
+  return f.kind === 'torque' ? ['τ', sub] : [base, sub]
 }

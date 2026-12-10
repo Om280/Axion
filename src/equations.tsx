@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { axisOf, directionName, dot, falls, G, rad, wheelMass, type Acting, type Impact, type Rigid, type Sample, type Scene, type Vec } from './physics.ts'
 import { inertia, isRound, type RAct, type RKick, type RSample } from './rigid.ts'
-import { appliedColor, blockColor, blockName, colorOf, massSymbol, symbolOf } from './symbols.ts'
+import { appliedColor, blockColor, blockName, bodySymbol, colorOf, massSymbol, symbolOf } from './symbols.ts'
 import { sym } from './lab.ts'
 
 export type Highlight = { hl: string | null; setHl: (v: string | null) => void }
@@ -16,6 +16,8 @@ const named = (base: string, sub: string) => (sub ? <msub><mi>{base}</mi><mi>{su
 export function groupOf(scene: Scene, poses: Record<string, Sample>, id: string) {
   const out = new Set([id])
   for (const i of out) {
+    // a rotating body it touches or is tied to is not one of the blocks
+    if (!poses[i]) continue
     if (poses[i].on) out.add(poses[i].on!)
     for (const f of poses[i].forces) {
       if (f.kind === 'contact') out.add(f.key)
@@ -100,13 +102,15 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
   const driven = blocks.some(o => o.s.forces.some(f => f.kind === 'drive'))
   // forces the blocks of this group exert on each other
   const internal = (f: Acting, o: (typeof blocks)[number]) =>
-    f.kind === 'tension' || f.kind === 'contact' || f.key.includes(':') ||
+    // a rotating body pulling or pushing on a block is outside the group
+    (f.kind === 'tension' && !scene.strings.some(l => l.id === f.key && [l.a, l.b].some(e => e !== null && !poses[e])))
+    || (f.kind === 'contact' && !!poses[f.key]) || f.key.includes(':') ||
     (o.s.on !== null && (f.key === 'N' || f.key === 'f')) ||
     scene.springs.some(k => k.id === f.key && k.b !== null)
   // adding the equations only cancels T and R when they lie along each block's axis
   const aligned = blocks.every(o => o.s.forces.filter(f => internal(f, o)).every(f => near(Math.abs(dot({ x: f.fx, y: f.fy }, o.e)), Math.hypot(f.fx, f.fy))))
 
-  const joined = scene.strings.filter((l): l is typeof l & { b: string } => ids.includes(l.a) && l.b !== null)
+  const joined = scene.strings.filter((l): l is typeof l & { b: string } => ids.includes(l.a) && l.b !== null && !!poses[l.b])
   const moving = joined.filter(l => falls(l) === 2)
   const wheels = joined.filter(l => wheelMass(scene, l.over))
   const accel = (id: string) => blocks.find(o => o.id === id)!.a
@@ -207,10 +211,15 @@ export default function Equations({ scene, ids, poses, senses, impacts, hl, setH
   )
 }
 
-/** the equations of one rotating body: Newton's law, τ = Iα, rolling and the friction it needs */
+/** the equations of one rotating body: Newton's law, τ = Iα, its contacts (rolling, friction, a moving face), strings and impacts */
 export function RigidEquations({ scene, b, s, kicks, hl, setHl }: { scene: Scene; b: Rigid; s: RSample; kicks: RKick[] } & Highlight) {
   const round = isRound(b), R = b.size, I = inertia(b)
-  const onSurface = ['rolling', 'slipping', 'sliding', 'static'].includes(s.mode)
+  const hinged = s.mode === 'hinged'
+  const contacts = s.forces.filter(f => f.kind === 'normal')
+  // one contact: written along and across it; several (a ladder, a disc against a wall), horizontally and vertically
+  const onSurface = !hinged && contacts.length === 1 && Math.abs(s.angle) < 80 && ['rolling', 'slipping', 'sliding', 'static'].includes(s.mode)
+  // resting on a block or wedge that can move: its face accelerates too
+  const moving = !!s.other && scene.blocks.some(o => o.id === s.other)
   const t: Vec = onSurface ? { x: Math.cos(rad(s.angle)), y: Math.sin(rad(s.angle)) } : { x: 1, y: 0 }
   const n: Vec = onSurface ? { x: -Math.sin(rad(s.angle)), y: Math.cos(rad(s.angle)) } : { x: 0, y: 1 }
   const term = (key: string, body: ReactNode, color?: string) => (
@@ -224,9 +233,7 @@ export function RigidEquations({ scene, b, s, kicks, hl, setHl }: { scene: Scene
   const section = (title: string, children: ReactNode, note?: string) => (
     <section><h3>{title}</h3><math display="block">{children}</math>{note && <p className="num">{note}</p>}</section>
   )
-  const symbol = (f: RAct): [string, string] =>
-    f.kind === 'gravity' ? ['mg', ''] : f.kind === 'normal' ? ['N', ''] : f.kind === 'friction' ? ['f', ''] : f.kind === 'hinge' ? ['R', '']
-      : f.kind === 'torque' ? ['τ', symbolOf(scene, b.id, { kind: 'applied', key: f.key })[1]] : symbolOf(scene, b.id, { kind: 'applied', key: f.key })
+  const symbol = (f: RAct) => bodySymbol(scene, b.id, f)
   const color = (f: RAct) => (f.kind === 'applied' || f.kind === 'torque' ? appliedColor(scene, f.key) : undefined)
   const body = (f: RAct, tail?: ReactNode) => {
     const [base, sub] = symbol(f)
@@ -243,13 +250,12 @@ export function RigidEquations({ scene, b, s, kicks, hl, setHl }: { scene: Scene
     return [{ key: f.key, sign: Math.sign(c), body: body(f, trig), color: color(f) }]
   })
   /** torques about the centre, or about the hinge for a hinged rod */
-  const hinged = s.mode === 'hinged'
   const hingeAt = hinged ? s.forces.find(f => f.kind === 'hinge') : undefined
   const torqueOf = (f: RAct) => (hinged && hingeAt ? f.tq + (s.x - hingeAt.px) * f.fy - (s.y - hingeAt.py) * f.fx : f.tq)
   const torques: Item[] = s.forces.filter(f => f.kind !== 'hinge' && Math.abs(torqueOf(f)) > 1e-9).map(f => {
     const [base, sub] = symbol(f)
-    const label = f.kind === 'torque' ? named('τ', sub) : f.kind === 'friction' ? <>{named('f', '')}<mi>R</mi></>
-      : <>{named(f.kind === 'gravity' ? 'τ' : 'τ', f.kind === 'gravity' ? 'g' : base + sub)}</>
+    const label = f.kind === 'torque' ? named('τ', sub) : f.kind === 'friction' && round ? <>{named('f', sub)}<mi>R</mi></>
+      : named('τ', f.kind === 'gravity' ? 'g' : base + sub)
     return { key: f.key, sign: Math.sign(torqueOf(f)), body: label, color: color(f) }
   })
   const Ieff = hinged && hingeAt ? I + b.mass * ((s.x - hingeAt.px) ** 2 + (s.y - hingeAt.py) ** 2) : I
@@ -257,36 +263,54 @@ export function RigidEquations({ scene, b, s, kicks, hl, setHl }: { scene: Scene
   const sizeOf = (key: string) => { const f = s.forces.find(f => f.key === key); return f ? Math.hypot(f.fx, f.fy) : 0 }
   const kineticT = 0.5 * b.mass * (s.vx ** 2 + s.vy ** 2), kineticR = 0.5 * I * s.w ** 2
   const k = round ? I / (b.mass * R * R) : 0
+  const face = s.other ? bodySymbol(scene, b.id, { kind: 'normal', key: `N@${s.other}` })[1] : ''
+  // strings wound on the rim, or tied to a rod away from its centre
+  const wound = s.forces.filter(f => f.kind === 'tension' && Math.hypot(f.px - s.x, f.py - s.y) > 1e-6)
 
   return (
     <>
       {onSurface && section(`Newton’s second law, along the surface (${s.angle > 0 ? 'up the slope' : s.angle < 0 ? 'down the slope' : 'right'} +)`,
         <>{sum(along(t))}<mo>=</mo><mi>m</mi><mi>a</mi></>,
-        `m = ${b.mass} kg,  g = ${G} m/s²${s.angle ? `,  θ = ${Math.abs(s.angle)}°` : ''}`)}
-      {onSurface && section('Normal to the surface', <>{sum(along(n))}<mo>=</mo><mn>0</mn></>)}
-      {s.mode === 'air' && <>
+        `m = ${b.mass} kg,  g = ${G} m/s²${s.angle ? `,  θ = ${two(Math.abs(s.angle))}°` : ''}`)}
+      {onSurface && section(moving ? `Normal to the face of ${face}, which accelerates` : 'Normal to the surface',
+        <>{sum(along(n))}<mo>=</mo>{moving ? <><mi>m</mi>{named('a', '⊥')}</> : <mn>0</mn>}</>,
+        moving ? `a⊥ = ${two(s.ax * n.x + s.ay * n.y)} m/s², the same as the face's: the disc neither leaves it nor sinks in` : undefined)}
+      {!onSurface && !hinged && <>
         {section('Newton’s second law, horizontal (right +)', <>{sum(along({ x: 1, y: 0 }))}<mo>=</mo><mi>m</mi>{named('a', 'x')}</>)}
         {section('Newton’s second law, vertical (up +)', <>{sum(along({ x: 0, y: 1 }))}<mo>=</mo><mi>m</mi>{named('a', 'y')}</>,
-          `a = (${two(s.ax)}, ${two(s.ay)}) m/s²`)}
+          `m = ${b.mass} kg,  a = (${two(s.ax)}, ${two(s.ay)}) m/s²`)}
       </>}
-      {!(onSurface && !round) && section(`Torque about ${hinged ? 'the hinge' : 'the centre'} (counter-clockwise +)`,
+      {section(`Torque about ${hinged ? 'the hinge' : 'the centre'} (counter-clockwise +)`,
         <>{sum(torques)}<mo>=</mo>{hinged ? named('I', 'p') : <mi>I</mi>}<mi>α</mi></>,
         `${hinged ? 'I_p = mL²/12 + md²' : round ? `I = ${k === 1 ? '' : `${Math.round(k * 100) / 100} `}mR²` : 'I = mL²/12'} = ${two(Ieff)} kg m²,  α = ${two(s.alpha)} rad/s²`)}
-      {s.mode === 'rolling' && section('Rolling without slipping: the contact point is at rest',
+      {s.mode === 'rolling' && !moving && section('Rolling without slipping: the contact point is at rest',
         <><mi>a</mi><mo>=</mo><mi>α</mi><mi>R</mi></>, `|a| = ${two(Math.abs(a))} m/s²,  |α|R = ${two(Math.abs(s.alpha) * R)} m/s²`)}
+      {s.mode === 'rolling' && moving && section(`Rolling on the moving face of ${face}: the contact point moves with it`,
+        <>{named('a', 'rel')}<mo>=</mo><mi>α</mi><mi>R</mi></>,
+        `a_rel = a − A along the face:  |a_rel| = ${two(Math.abs(s.aRel))} m/s²,  |α|R = ${two(Math.abs(s.alpha) * R)} m/s²`)}
       {s.mode === 'rolling' && section('Friction needed to keep rolling',
         <><mo>|</mo>{named('f', '')}<mo>|</mo><mo>≤</mo>{named('μ', 's')}<mi>N</mi></>,
         `μs needed ≥ |f|/N = ${Math.abs(s.f).toFixed(2)} / ${s.N.toFixed(2)} = ${two(s.N > 1e-9 ? Math.abs(s.f) / s.N : 0)}   (μs = ${b.mus})`)}
-      {s.mode === 'slipping' && section('Slipping: kinetic friction',
+      {(s.mode === 'slipping' || s.mode === 'sliding') && section(s.mode === 'slipping' ? 'Slipping: kinetic friction' : 'Sliding: kinetic friction',
         <>{term('f', named('f', ''))}<mo>=</mo>{named('μ', 'k')}<mi>N</mi></>,
         `slip speed ${two(s.slip)} m/s;  f = ${b.muk} × ${s.N.toFixed(2)} = ${Math.abs(s.f).toFixed(2)} N`)}
+      {contacts.length > 1 && section('Each contact pushes, never pulls',
+        <>{contacts.map((f, i) => <Fragment key={f.key}>{i > 0 && <mo>,</mo>}{term(f.key, body(f))}<mo>≥</mo><mn>0</mn></Fragment>)}</>,
+        `${contacts.map(f => `${symbol(f).join('_').replace(/_$/, '')} = ${two(Math.hypot(f.fx, f.fy))} N`).join(',  ')}: when one reaches 0 that contact is lost`)}
+      {wound.map(f => {
+        const r = { x: f.px - s.x, y: f.py - s.y }, u = { x: f.fx / (Math.hypot(f.fx, f.fy) || 1), y: f.fy / (Math.hypot(f.fx, f.fy) || 1) }
+        const rim = dot({ x: s.vx - s.w * r.y, y: s.vy + s.w * r.x }, u)
+        return <Fragment key={f.key}>{section(round ? 'String wound on the rim: its rim point moves with the string' : 'String tied along the rod: its point moves with the string',
+          <>{named('v', 'string')}<mo>=</mo><mi>v</mi><mo>+</mo><mi>ω</mi><mi>r</mi></>,
+          `along the string: v = ${two(dot({ x: s.vx, y: s.vy }, u))} m/s,  the point ${two(rim)} m/s,  r = ${two(Math.hypot(r.x, r.y))} m;  T = ${two(Math.hypot(f.fx, f.fy))} N`)}</Fragment>
+      })}
       {hingeAt && section('Hinge reaction: m a_cm = ΣF + R',
         <>{named('R', 'x')}<mo>=</mo><mn>{two(hingeAt.fx)}</mn><mi>N</mi><mo>,</mo>{named('R', 'y')}<mo>=</mo><mn>{two(hingeAt.fy)}</mn><mi>N</mi></>)}
       {kicks.filter(h => h.id === b.id).map(h => (
         <section key={`${h.t}-${h.L}`}>
-          <h3>Impulse at t = {h.t.toFixed(2)} s</h3>
+          <h3>{h.with ? `Impact with ${h.with === 'ground' ? 'the ground' : bodySymbol(scene, b.id, { kind: 'normal', key: `N@${h.with}` })[1]}` : 'Impulse'} at t = {h.t.toFixed(2)} s</h3>
           <math display="block"><mi>J</mi><mo>=</mo><mi>m</mi><mo>Δ</mo><mi>v</mi><mo>,</mo><mi>L</mi><mo>=</mo><mi>r</mi><mo>×</mo><mi>J</mi><mo>=</mo><mi>I</mi><mo>Δ</mo><mi>ω</mi></math>
-          <p className="num">{`J = ${Math.hypot(h.J.x, h.J.y).toFixed(2)} N·s,  Δv = (${two(h.dv.x)}, ${two(h.dv.y)}) m/s\nL = ${two(h.L)} N·m·s,  Δω = ${two(h.dw)} rad/s`}</p>
+          <p className="num">{`J = ${Math.hypot(h.J.x, h.J.y).toFixed(2)} N·s,  Δv = (${two(h.dv.x)}, ${two(h.dv.y)}) m/s\nL = ${two(h.L)} N·m·s,  Δω = ${two(h.dw)} rad/s${h.with ? `\nnormal: speed apart = e × speed together, e = ${scene.e};  friction: |J_f| ≤ μ J_N` : ''}`}</p>
         </section>
       ))}
       <section>

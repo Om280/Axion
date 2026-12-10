@@ -3,6 +3,7 @@ import {
   baseOf, BH, BW, centreAt, faceHalf, frameAngle, GROUND, isWedge, normal, pointAt, PULLEY_R, rad, surfaceOf, tangent, wallPoint, wedgeHeight,
   type Anchor, type Block, type Link, type Pulley, type Rigid, type Scene, type Shape, type Spring, type Surface, type Vec, type Wall,
 } from './physics.ts'
+import { cornersOf, nearestOnPolygon, startPose } from './rigid.ts'
 
 export const uid = () => Math.random().toString(36).slice(2, 9)
 const round = (v: number, step: number) => Math.round(v / step) * step
@@ -149,6 +150,55 @@ export const EXAMPLES: Record<string, () => Scene> = {
     surfaces: [{ id: 's1', x: 1, y: 1, len: 10, angle: 0 }],
     blocks: [newBlock({ id: 'b1', surf: 's1', s: 2, forces: [{ id: 'f1', mag: 10, angle: 0, at: 0.5 }] })],
   }),
+  // the floor is smooth (the wedge's μ is 0) but the face is rough, so the disc rolls and the wedge slides back
+  'Disc rolling down a movable wedge': () => {
+    const n = { x: -Math.sin(rad(30)), y: Math.cos(rad(30)) }, along = 2.6
+    return emptyScene({
+      blocks: [newWedge({ id: 'w1', surf: 'ground', s: 205, mus: 0, muk: 0 })],
+      bodies: [newRigid('disc', { id: 'r1', mus: 0.6, muk: 0.5, x: 3.5 + along * Math.cos(rad(30)) + n.x * 0.5, y: along * Math.sin(rad(30)) + n.y * 0.5 })],
+    })
+  },
+  'Disc on a spring': () => emptyScene({
+    surfaces: [{ id: 's1', x: 1, y: 1, len: 9, angle: 0 }],
+    walls: [{ id: 'w1', x: 1, y: 1, len: 3, angle: 90, side: -1 }],
+    bodies: [newRigid('disc', { id: 'r1', surf: 's1', s: 5 })],
+    // stretched 1 m: friction kx/3 is within μs·mg, so it rolls
+    springs: [{ id: 'k1', a: 'r1', b: null, x: 1, y: 1.5, k: 20, L0: 4, wall: { id: 'w1', d: 0.5 } }],
+  }),
+  // smooth and elastic: equal masses head on swap velocities
+  'Two discs colliding': () => emptyScene({
+    e: 1, smooth: true,
+    surfaces: [{ id: 's1', x: 1, y: 1, len: 10, angle: 0 }],
+    bodies: [newRigid('disc', { id: 'r1', surf: 's1', s: 1, v0: 3 }), newRigid('disc', { id: 'r2', surf: 's1', s: 5 })],
+  }),
+  'Disc hitting a wall with spin': () => emptyScene({
+    e: 0.6,
+    surfaces: [{ id: 's1', x: 1, y: 1, len: 8, angle: 0 }],
+    walls: [{ id: 'w1', x: 9, y: 1, len: 3, angle: 90, side: 1 }],
+    bodies: [newRigid('disc', { id: 'r1', surf: 's1', s: 3, v0: 4, w0: 10 })],
+  }),
+  'Ladder against a wall': () => emptyScene({
+    smooth: true,
+    walls: [{ id: 'w1', x: 6, y: 0, len: 5, angle: 90, side: 1 }],
+    bodies: [newRigid('rod', { id: 'r1', mass: 2, size: 4, x: 6 - 2 * Math.cos(rad(60)), y: 2 * Math.sin(rad(60)), phi: 60 })],
+  }),
+  // wound on the rim: the string leaves the top of the disc level with the top of the wheel
+  'String wound on a disc': () => emptyScene({
+    surfaces: [{ id: 's1', x: 1, y: 3.5, len: 8, angle: 0 }],
+    pulleys: [{ id: 'p', x: 9.2, y: 4.05 }],
+    bodies: [newRigid('disc', { id: 'r1', surf: 's1', s: 2 })],
+    blocks: [newBlock({ id: 'b1', mass: 1, x: 9.2 + PULLEY_R, y: 1.5 })],
+    strings: [{ id: 't', a: 'r1', b: 'b1', over: 'p', d: 0.5 }],
+  }),
+  'Yo-yo': () => emptyScene({
+    walls: [{ id: 'c1', x: 3, y: 5.5, len: 4, angle: 0, side: -1 }],
+    bodies: [newRigid('disc', { id: 'r1', x: 5, y: 3 })],
+    strings: [{ id: 't', a: 'r1', b: null, over: null, x: 5.5, y: 5.5, wall: { id: 'c1', d: 2.5 }, d: -0.5 }],
+  }),
+  'Disc landing on an incline': () => emptyScene({
+    surfaces: [{ id: 's1', x: 1, y: 0, len: 8, angle: 30 }],
+    bodies: [newRigid('disc', { id: 'r1', x: 5, y: 4.4, mus: 0.6, muk: 0.5 })],
+  }),
 }
 
 /** is `other` resting on `id`, directly or through others? */
@@ -157,9 +207,22 @@ const restsOn = (scene: Scene, other: Block, id: string): boolean => {
   return !!under && (under.id === id || restsOn(scene, under, id))
 }
 
-/** puts a rotating body with its centre near p: on a surface (round bodies rest on their rim) or in the air */
+/** a block, or a rotating body (which has a shape) */
+type Holdable = Block | Rigid
+const isBody = (o: Holdable): o is Rigid => 'shape' in o
+/** the middle of a block or a rotating body, where it starts */
+export const middleOf = (scene: Scene, o: Holdable): Vec => (isBody(o) ? startPose(scene, o) : centreAt(baseOf(scene, o), frameAngle(scene, o)))
+const holdable = (scene: Scene, id: string | null): Holdable | undefined => scene.blocks.find(b => b.id === id) ?? scene.bodies?.find(b => b.id === id)
+
+/** puts a rotating body with its centre near p: on a surface (round bodies rest on their rim), on the top or face of a block, or in the air */
 export function placeRigid(scene: Scene, b: Rigid, p: Vec): Rigid {
   const lift = b.shape === 'rod' ? 0 : b.size
+  // a round body dropped on a block or wedge rests on it, touching its upper outline
+  for (const o of b.shape === 'rod' ? [] : scene.blocks) {
+    const hit = nearestOnPolygon(cornersOf({ b: o, ...baseOf(scene, o), angle: frameAngle(scene, o) }), p)
+    const at = { x: hit.q.x + hit.n.x * lift, y: hit.q.y + hit.n.y * lift }
+    if (hit.n.y > 0.3 && Math.hypot(p.x - at.x, p.y - at.y) < 0.6) return { ...b, surf: null, s: 0, hinge: null, x: at.x, y: at.y }
+  }
   let best: { d: number; surf: Surface; s: number } | undefined
   // a hinged rod stays where it is hinged
   for (const surf of b.hinge === null ? [...scene.surfaces, GROUND] : []) {
@@ -273,7 +336,7 @@ export function nearSurface(scene: Scene, p: Vec, reach = 0.25): { surf: Surface
 }
 
 /** puts the fixed end of a spring or string at p: on a wall, surface or the ground (with an anchor to it) when close to one */
-function endOn(scene: Scene, a: Block, p: Vec): { x: number; y: number; wall?: Anchor } {
+function endOn(scene: Scene, a: Holdable, p: Vec): { x: number; y: number; wall?: Anchor } {
   const hit = nearWall(scene, p)
   if (!hit) {
     const on = nearSurface(scene, p)
@@ -282,15 +345,15 @@ function endOn(scene: Scene, a: Block, p: Vec): { x: number; y: number; wall?: A
     return { ...pointAt(on.surf, d), wall: { id: on.surf.id, d } }
   }
   // a block level with or directly under the point gives a straight spring or a plumb string
-  const c = centreAt(baseOf(scene, a), frameAngle(scene, a))
+  const c = middleOf(scene, a)
   const t = { x: Math.cos(rad(hit.wall.angle)), y: Math.sin(rad(hit.wall.angle)) }
   const square = Math.min(hit.wall.len, Math.max(0, (c.x - hit.wall.x) * t.x + (c.y - hit.wall.y) * t.y))
   const d = Math.abs(square - hit.d) < 0.3 ? square : hit.d
   return { ...wallPoint(hit.wall, d), wall: { id: hit.wall.id, d } }
 }
 
-/** a string from a block to a fixed point or wall, optionally over a pulley */
-export function anchorString(scene: Scene, a: Block, p: Vec, over: string | null): Link {
+/** a string from a block or body to a fixed point or wall, optionally over a pulley */
+export function anchorString(scene: Scene, a: Holdable, p: Vec, over: string | null): Link {
   const end = endOn(scene, a, p)
   return { id: uid(), a: a.id, b: null, over, ...end }
 }
@@ -316,10 +379,10 @@ export function placePulley(scene: Scene, id: string, p: Vec): Pulley {
   return { id, x: round(p.x, 0.25), y: round(p.y, 0.25) }
 }
 
-/** a spring from a block to a fixed point, squared up with the block when nearly level or plumb */
-export function anchorSpring(scene: Scene, a: Block, p: Vec): Spring {
-  const angle = frameAngle(scene, a)
-  const c = centreAt(baseOf(scene, a), angle)
+/** a spring from a block or body to a fixed point, squared up with the block (or the surface a body starts on) when nearly level or plumb */
+export function anchorSpring(scene: Scene, a: Holdable, p: Vec): Spring {
+  const angle = isBody(a) ? startPose(scene, a).surf?.angle ?? 0 : frameAngle(scene, a)
+  const c = middleOf(scene, a)
   const t = { x: Math.cos(rad(angle)), y: Math.sin(rad(angle)) }
   const dx = p.x - c.x, dy = p.y - c.y
   let end: Vec = p
@@ -335,12 +398,12 @@ export function anchorSpring(scene: Scene, a: Block, p: Vec): Spring {
 
 /** a spring from block a tied onto the end of spring s that is next to a: they become one chain with a massless knot between.
  * The chain starts relaxed at its present length. Undefined when s does not end at a, or is already a chain. */
-export function tieSeries(scene: Scene, a: Block, s: Spring): Spring | undefined {
+export function tieSeries(scene: Scene, a: Holdable, s: Spring): Spring | undefined {
   if (s.series || (s.a !== a.id && s.b !== a.id)) return undefined
   const far = s.a === a.id ? s.b : s.a
-  const farBlock = scene.blocks.find(b => b.id === far)
-  const end = farBlock ? centreAt(baseOf(scene, farBlock), frameAngle(scene, farBlock)) : { x: s.x, y: s.y }
-  const c = centreAt(baseOf(scene, a), frameAngle(scene, a))
+  const farBlock = holdable(scene, far)
+  const end = farBlock ? middleOf(scene, farBlock) : { x: s.x, y: s.y }
+  const c = middleOf(scene, a)
   const L = Math.hypot(end.x - c.x, end.y - c.y)
   const k = { k: 20, L0: Math.min(20, Math.max(0.05, L - s.L0)), series: { k: s.k, L0: s.L0 } }
   return far && s.a !== a.id ? { id: s.id, a: a.id, b: far, x: 0, y: 0, ...k } : { ...s, ...k }
@@ -348,19 +411,19 @@ export function tieSeries(scene: Scene, a: Block, s: Spring): Spring | undefined
 
 /** what a spring or string started at block a would tie to if released at p, so it can be previewed: another block,
  * (for a spring) a spring ending at a that it would join in series, or else a fixed end as placed by anchorSpring / anchorString */
-export function tieTarget(scene: Scene, a: Block, p: Vec, kind: 'string' | 'spring'): { to: Vec; block?: string; spring?: string; fixed?: boolean } {
-  const centre = (b: Block) => centreAt(baseOf(scene, b), frameAngle(scene, b))
+export function tieTarget(scene: Scene, a: Holdable, p: Vec, kind: 'string' | 'spring'): { to: Vec; block?: string; spring?: string; fixed?: boolean } {
+  const centre = (b: Holdable) => middleOf(scene, b)
   const over = scene.blocks.find(b => {
     const base = baseOf(scene, b)
     return b.id !== a.id && Math.abs(p.x - base.x) < b.w / 2 && p.y - base.y > -0.1 && p.y - base.y < (isWedge(b) ? wedgeHeight(b) : BH) + 0.1
-  })
+  }) ?? scene.bodies?.find(b => b.id !== a.id && Math.hypot(p.x - centre(b).x, p.y - centre(b).y) < Math.max(b.shape === 'rod' ? b.size / 2 : b.size, 0.3))
   if (over) return { to: centre(over), block: over.id }
   if (kind === 'spring') {
     const from = centre(a)
     const joinable = scene.springs.find(k => {
       if (k.series || (k.a !== a.id && k.b !== a.id)) return false
       const far = k.a === a.id ? k.b : k.a
-      const farBlock = scene.blocks.find(b => b.id === far)
+      const farBlock = holdable(scene, far)
       const to = farBlock ? centre(farBlock) : { x: k.x, y: k.y }
       const len2 = (to.x - from.x) ** 2 + (to.y - from.y) ** 2 || 1
       const f = Math.min(1, Math.max(0, ((p.x - from.x) * (to.x - from.x) + (p.y - from.y) * (to.y - from.y)) / len2))
@@ -439,28 +502,6 @@ export function parseScene(text: string): Scene {
     const a = v && typeof v === 'object' ? v as Record<string, unknown> : null
     return a ? { wall: { id: ref(a.id, [...walls, ...surfaces, GROUND], 'wall or surface'), d: num(a.d, 0, 400, 'position on the wall') } } : {}
   }
-  const strings = list(raw.strings, 'strings').map((l): Link => {
-    const a = ref(l.a, blocks, 'block')
-    if (l.b === null) return { id: id(l.id), a, b: null, over: l.over === null ? null : ref(l.over, pulleys, 'pulley'), x: num(l.x, -50, 50, 'x'), y: num(l.y, -50, 50, 'y'), ...anchor(l.wall) }
-    const b = ref(l.b, blocks, 'block')
-    if (a === b) bad('a string needs two different blocks')
-    return { id: id(l.id), a, b, over: l.over === null ? null : ref(l.over, pulleys, 'pulley'), ...(l.movable === true ? { movable: true } : {}) }
-  })
-  for (const b of blocks) {
-    const seen = new Set([b.id])
-    for (let under = b.on; under !== null;) {
-      const next = blocks.find(o => o.id === under) ?? bad('missing block underneath')
-      if (seen.has(next.id)) bad('blocks cannot rest on each other in a loop')
-      seen.add(next.id)
-      under = next.on
-    }
-  }
-  const springs = list(raw.springs ?? [], 'springs').map(k => {
-    const a = ref(k.a, blocks, 'block'), b = k.b === null ? null : ref(k.b, blocks, 'block')
-    if (a === b) bad('a spring needs two different ends')
-    return { id: id(k.id), a, b, x: num(k.x, -50, 50, 'x'), y: num(k.y, -50, 50, 'y'), k: num(k.k, 0.1, 2000, 'stiffness'), L0: num(k.L0, 0.05, 20, 'natural length'), ...(b === null ? anchor(k.wall) : {}),
-      ...(k.series ? { series: { k: num(obj(k.series).k, 0.1, 2000, 'stiffness'), L0: num(obj(k.series).L0, 0.05, 20, 'natural length') } } : {}) }
-  })
   const bodies = (raw.bodies === undefined ? [] : list(raw.bodies, 'bodies')).map((b): Rigid => {
     const shape = ['disc', 'ring', 'sphere', 'rod'].includes(b.shape as string) ? b.shape as Shape : bad('unknown body shape')
     return {
@@ -484,6 +525,31 @@ export function parseScene(text: string): Scene {
         at: f.at == null ? null : num(f.at, 0, 9, 'impulse time'), d: num(f.d, -6, 6, 'offset'),
       })),
     }
+  })
+  // strings and springs may end on a block or a body; d is where on a body end a holds
+  const ends = [...blocks, ...bodies]
+  const at = (v: unknown) => (v == null ? {} : { d: num(v, -6, 6, 'offset') })
+  const strings = list(raw.strings, 'strings').map((l): Link => {
+    const a = ref(l.a, ends, 'block')
+    if (l.b === null) return { id: id(l.id), a, b: null, over: l.over === null ? null : ref(l.over, pulleys, 'pulley'), x: num(l.x, -50, 50, 'x'), y: num(l.y, -50, 50, 'y'), ...anchor(l.wall), ...at(l.d) }
+    const b = ref(l.b, ends, 'block')
+    if (a === b) bad('a string needs two different blocks')
+    return { id: id(l.id), a, b, over: l.over === null ? null : ref(l.over, pulleys, 'pulley'), ...(l.movable === true ? { movable: true } : {}), ...at(l.d) }
+  })
+  for (const b of blocks) {
+    const seen = new Set([b.id])
+    for (let under = b.on; under !== null;) {
+      const next = blocks.find(o => o.id === under) ?? bad('missing block underneath')
+      if (seen.has(next.id)) bad('blocks cannot rest on each other in a loop')
+      seen.add(next.id)
+      under = next.on
+    }
+  }
+  const springs = list(raw.springs ?? [], 'springs').map(k => {
+    const a = ref(k.a, ends, 'block'), b = k.b === null ? null : ref(k.b, ends, 'block')
+    if (a === b) bad('a spring needs two different ends')
+    return { id: id(k.id), a, b, x: num(k.x, -50, 50, 'x'), y: num(k.y, -50, 50, 'y'), k: num(k.k, 0.1, 2000, 'stiffness'), L0: num(k.L0, 0.05, 20, 'natural length'), ...(b === null ? anchor(k.wall) : {}),
+      ...(k.series ? { series: { k: num(obj(k.series).k, 0.1, 2000, 'stiffness'), L0: num(obj(k.series).L0, 0.05, 20, 'natural length') } } : {}), ...at(k.d) }
   })
   const vars = Object.entries(raw.vars ?? {}).filter(([key]) => /^[\w-]{1,40}\.(mass|mus|muk|mag)$/.test(key))
     .map(([key, v]) => [key, num(v, 0, 1e6, 'variable')] as const)
