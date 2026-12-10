@@ -124,3 +124,7 @@ nav::-webkit-scrollbar { display: none; }
 }
 /* experiment pages have a short header: let the section and experiment names show in full */
 main.lab header .modules { max-width: min(280px, 26vw); }
+
+/* wordmark: 4:1, redrawn from the chosen design */
+header b { width: 92px; height: 23px; background-position: left center; }
+@media (max-width: 520px) { header b { width: 76px; height: 19px; } }
