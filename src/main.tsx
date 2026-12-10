@@ -5,6 +5,7 @@ import BenchBuilder from './BenchBuilder.tsx'
 import CircuitBuilder from './CircuitBuilder.tsx'
 import FieldsBuilder from './FieldsBuilder.tsx'
 import LabPage from './Lab.tsx'
+import Landing from './Landing.tsx'
 import { QUESTIONS } from './pyq.ts'
 import { route } from './modules.ts'
 import './style.css'
@@ -18,7 +19,9 @@ const listen = (f: () => void) => {
 const BUILDERS = { mechanics: App, circuit: CircuitBuilder, bench: BenchBuilder, fields: FieldsBuilder }
 
 function Root() {
-  const { module, experiment } = route(useSyncExternalStore(listen, () => location.hash))
+  const hash = useSyncExternalStore(listen, () => location.hash)
+  if (hash === '' || hash === '#' || hash === '#/') return <Landing />
+  const { module, experiment } = route(hash)
   if (experiment.builder) {
     const Builder = BUILDERS[experiment.builder]
     return <Builder />

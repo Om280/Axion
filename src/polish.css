@@ -128,3 +128,5 @@ main.lab header .modules { max-width: min(280px, 26vw); }
 /* wordmark: 4:1, redrawn from the chosen design */
 header b { width: 92px; height: 23px; background-position: left center; }
 @media (max-width: 520px) { header b { width: 76px; height: 19px; } }
+/* the wordmark in every header goes back to the landing page */
+header a.home { display: flex; flex: none; }

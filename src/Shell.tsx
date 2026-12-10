@@ -162,7 +162,7 @@ export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, pla
   return (
     <main className={clock ? 'builder' : 'builder still'} data-vars={marked ? '' : undefined}>
       <header>
-        <b>Axion</b>
+        <a href="#/" className="home" aria-label="Axion home"><b>Axion</b></a>
         <ModuleSelect />
         <GraphsToggle />
         <span />

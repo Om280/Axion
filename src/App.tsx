@@ -636,7 +636,7 @@ export default function App() {
   return (
     <main data-vars={compare ? '' : undefined}>
       <header>
-        <b>Axion</b>
+        <a href="#/" className="home" aria-label="Axion home"><b>Axion</b></a>
         <ModuleSelect />
         <button aria-pressed={!scene.smooth} onClick={() => { lastEdit.current = 0; edit(s => ({ ...s, smooth: !s.smooth })) }}>
           Friction {scene.smooth ? 'off' : 'on'}

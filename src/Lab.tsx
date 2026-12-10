@@ -78,7 +78,7 @@ const onCanvas = (x: number, y: number, label: string) => {
   return { x: clamp(x, half, 800 - half), y: clamp(y, 18, 492) }
 }
 
-function draw(s: Shape, i: number, onGrab: (i: number, e: PointerEvent) => void, selected = false) {
+export function draw(s: Shape, i: number, onGrab: (i: number, e: PointerEvent) => void, selected = false) {
   const line = { stroke: s.c ?? INK, strokeWidth: s.w ?? 1.5, strokeDasharray: s.dash ? '5 5' : undefined }
   if ('x1' in s) {
     const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1)
@@ -160,7 +160,7 @@ export default function LabPage({ store, module, title, lab, questions = [] }: P
   return (
     <main className={duration ? 'lab' : 'lab still'} data-vars={marked.length ? '' : undefined}>
       <header>
-        <b>Axion</b>
+        <a href="#/" className="home" aria-label="Axion home"><b>Axion</b></a>
         <ModuleSelect />
         <span>{module.experiments.length === 1 && title}</span>
         <GraphsToggle />
