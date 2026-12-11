@@ -1,5 +1,5 @@
 :root { --ink: #EDEAE3; --mute: #9A978F; --line: #2E3137; --panel: #1E2024; --bg: #17181B; --blue: #A9C7F5;
-  --sans: 'Inter Tight Variable', 'Inter Tight', system-ui, sans-serif; --mono: 'IBM Plex Mono', 'Inter Tight Variable', ui-monospace, monospace;
+  --sans: 'Inter Tight Variable', 'Inter Tight', system-ui, sans-serif; --mono: 'JetBrains Mono Variable', ui-monospace, monospace; --display: 'Bricolage Grotesque Variable', 'Inter Tight Variable', sans-serif;
   --serif: 'STIX Two Text Variable', 'STIX Two Text', Georgia, serif; --math: 'STIX Two Math', 'Cambria Math', math; --ease: cubic-bezier(.32, .72, 0, 1); color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 14px var(--sans); -webkit-font-smoothing: antialiased; }

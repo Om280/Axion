@@ -166,7 +166,7 @@ function Playground() {
         g.fillStyle = '#1C1E22'; g.fill()
         g.lineWidth = b === focus ? 2 : 1.4; g.strokeStyle = c; g.stroke()
         if (b.r > 26) {
-          g.fillStyle = c; g.font = '500 11px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'
+          g.fillStyle = c; g.font = '500 11px "JetBrains Mono Variable", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'
           g.fillText(`${b.m} kg`, b.x, b.y)
         }
         // velocity arrows on anything moving fast enough to matter
@@ -218,8 +218,11 @@ function Playground() {
   )
 }
 
-/** a real lab, pinned to the screen; scrolling through the section is its clock */
-function Scene({ module, experiment, kicker, title, text, flip }: { module: string; experiment: string; kicker: string; title: string; text: string; flip?: boolean }) {
+/** how far a value has come through [a, b], 0 to 1 */
+const ramp = (k: number, a: number, b: number) => Math.min(1, Math.max(0, (k - a) / (b - a)))
+
+/** a real lab, pinned full-screen while you scroll through it; the scroll is its clock */
+function Scene({ module, experiment, index, kicker, title, text, flip }: { module: string; experiment: string; index: number; kicker: string; title: string; text: string; flip?: boolean }) {
   const lab = labOf(module, experiment)
   const p = useMemo(() => defaults(lab), [lab])
   const dur = length(lab, p)
@@ -239,26 +242,29 @@ function Scene({ module, experiment, kicker, title, text, flip }: { module: stri
     addEventListener('resize', on)
     return () => { cancelAnimationFrame(raf); removeEventListener('scroll', on); removeEventListener('resize', on) }
   }, [])
-  const t = k * dur
+  // the first tenth of the scroll reads the headline; the run takes the rest
+  const t = ramp(k, 0.08, 0.96) * dur
   const frame = lab.view(p, t)
+  const words = title.split(' ')
+  const show = (a: number) => ({ opacity: still ? 1 : ramp(k, a, a + 0.06), transform: still ? 'none' : `translateY(${(1 - ramp(k, a, a + 0.06)) * 14}px)` })
   return (
     <section ref={ref} className="scene" aria-label={title}>
       <div className={`scene-pin ${flip ? 'flip' : ''}`}>
-        <div className="scene-stage">
+        <div className="scene-stage" style={{ opacity: 0.35 + 0.65 * ramp(k, 0, 0.08) }}>
           <svg viewBox="0 0 800 500" aria-hidden="true">{frame.shapes.map((s, i) => draw(s, i, () => {}))}</svg>
+          <div className="clock">
+            <b>{t.toFixed(2)}<small> s</small></b>
+            <span className="bar"><i style={{ transform: `scaleX(${t / (dur || 1)})` }} /></span>
+          </div>
         </div>
         <div className="scene-copy">
-          <p className="kicker">{kicker}</p>
-          <h2>{title}</h2>
-          <p className="scene-text">{text}</p>
+          <p className="kicker"><b>{String(index).padStart(2, '0')}</b> / 03 <span>·</span> {kicker}</p>
+          <h2>{words.map((w, i) => <span key={i} style={{ opacity: still ? 1 : 0.16 + 0.84 * ramp(k, 0.02 + (0.3 * i) / words.length, 0.06 + (0.3 * i) / words.length) }}>{w} </span>)}</h2>
+          <p className="scene-text" style={show(0.3)}>{text}</p>
           <div className="scene-eq">
-            {frame.equations.slice(0, 2).map(([name, math]) => <div key={name}><span>{name}</span><Maths src={math} /></div>)}
+            {frame.equations.slice(0, 2).map(([name, math], i) => <div key={name} style={show(0.42 + 0.12 * i)}><span>{name}</span><Maths src={math} /></div>)}
           </div>
-          <div className="clock">
-            <span className="bar"><i style={{ transform: `scaleX(${k})` }} /></span>
-            <b>t = {t.toFixed(2)} s</b>
-          </div>
-          <button className="text-link" onClick={() => go(`#/${module}/${experiment}`)}>Open this lab <span aria-hidden="true">→</span></button>
+          <button className="text-link" style={show(0.62)} onClick={() => go(`#/${module}/${experiment}`)}>Open this lab <span aria-hidden="true">→</span></button>
         </div>
       </div>
     </section>
@@ -357,11 +363,11 @@ export default function Landing() {
         </section>
 
         <div id="scenes">
-          <Scene module="gravitation" experiment="satellite" kicker="Gravitation" title="Scroll, and a satellite falls around the Earth."
+          <Scene index={1} module="gravitation" experiment="satellite" kicker="Gravitation" title="Scroll, and a satellite falls around the Earth."
             text="The launch speed decides the orbit. Too slow and it comes back down; fast enough and it never stops falling past the horizon." />
-          <Scene module="magnetism" experiment="crossed" kicker="Magnetism" title="One charge. Two fields. One speed goes straight." flip
+          <Scene index={2} module="magnetism" experiment="crossed" kicker="Magnetism" title="One charge. Two fields. One speed goes straight." flip
             text="Cross an electric field with a magnetic one and only a particle at v = E/B passes undeflected. Every other speed bends away." />
-          <Scene module="modern" experiment="bohr" kicker="Modern physics" title="An electron drops a level. Out comes a photon."
+          <Scene index={3} module="modern" experiment="bohr" kicker="Modern physics" title="An electron drops a level. Out comes a photon."
             text="Bohr’s condition fixes the orbits. The gap between two levels fixes the photon’s energy, and so its colour." />
         </div>
 
