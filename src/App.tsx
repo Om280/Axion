@@ -16,6 +16,7 @@ import { anchorSpring, anchorString, dropRigid, middleOf, emptyScene, EXAMPLES, 
 import { nudge } from './lab.ts'
 import { GraphsToggle, maskTree, Pace, step, usePace, SelectTag } from './view.tsx'
 import { appliedColor, blockName, bodyName, COLORS, massSymbol, symbolOf, blockColor } from './symbols.ts'
+import { Icon } from './icons.tsx'
 
 const SAVE_KEY = 'axion-scene'
 const round = (v: number, step: number) => Math.round(v / step) * step
@@ -673,7 +674,7 @@ export default function App() {
                 if (joins) setTying(tying?.kind === tool ? null : { kind: tool as 'string' | 'spring' })
                 else add(tool, toWorld(view.x + view.w / 2, view.y + (view.w * H) / W / 2))
               }}>
-              <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.4">{ICONS[name]}</svg>{name}
+              <svg width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">{ICONS[name]}</svg>{name}
             </button>
           )
         })}
@@ -759,7 +760,7 @@ export default function App() {
                   const name = torque ? (f.at === null ? 'τ' : 'L') + key(f)[1] : key(f).join('')
                   return (
                     <fieldset key={f.id}>
-                      <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBody(rigid.id, { forces: rigid.forces.filter(x => x.id !== f.id) })}>×</button></legend>
+                      <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBody(rigid.id, { forces: rigid.forces.filter(x => x.id !== f.id) })}><Icon name="close" size={14} /></button></legend>
                       <label className="kind">
                         <span>type</span>
                         <Select label="Force type" value={f.at === null ? 'steady' : 'impulse'} options={[{ value: 'steady', label: 'Steady' }, { value: 'impulse', label: 'Instantaneous' }]} onChange={v => set({ at: v === 'steady' ? null : 0.5 })} />
@@ -804,7 +805,7 @@ export default function App() {
                 const name = symbolOf(scene, block.id, { kind: 'applied', key: f.id }).join('')
                 return (
                   <fieldset key={f.id}>
-                    <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBlock(block.id, { forces: block.forces.filter(x => x.id !== f.id) })}>×</button></legend>
+                    <legend style={{ color: appliedColor(scene, f.id) }}>{name} <button aria-label={`Remove ${name}`} onClick={() => patchBlock(block.id, { forces: block.forces.filter(x => x.id !== f.id) })}><Icon name="close" size={14} /></button></legend>
                     <label className="kind">
                       <span>type</span>
                       <Select label="Force type" value={f.at === null ? 'steady' : 'impulse'} options={[{ value: 'steady', label: 'Steady' }, { value: 'impulse', label: 'Instantaneous' }]} onChange={v => set({ at: v === 'steady' ? null : 0.5 })} />
@@ -871,8 +872,8 @@ export default function App() {
         )}
       </div>
       <div className="transport">
-        <button className="play" onClick={toggle} disabled={!scene.blocks.length && !scene.bodies?.length}>{playing ? '❚❚ Pause' : '▶ Play'}</button>
-        <button onClick={rewind}>Reset</button>
+        <button className="play" onClick={toggle} disabled={!scene.blocks.length && !scene.bodies?.length}>{playing ? <><Icon name="pause" size={14} /> Pause</> : <><Icon name="play" size={14} /> Play</>}</button>
+        <button onClick={rewind}><Icon name="reset" size={14} /> Reset</button>
         <input type="range" aria-label="Time" min={0} max={duration} step={0.01} value={t} onChange={e => { setPlaying(false); setT(+e.target.value) }} />
         <output>{t.toFixed(2)} s</output>
         <Pace {...pace} />

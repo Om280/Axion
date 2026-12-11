@@ -130,3 +130,22 @@ header b { width: 92px; height: 23px; background-position: left center; }
 @media (max-width: 520px) { header b { width: 76px; height: 19px; } }
 /* the wordmark in every header goes back to the landing page */
 header a.home { display: flex; flex: none; }
+
+/* ---- system: one corner scale, one job per step. Change the three numbers to round the whole app. ---- */
+:root { --r-1: 2px; --r-2: 4px; --r-3: 6px; }
+/* r-1: small fields and chips */
+label input, label input:not([type]), label input[type="number"], label input[type="text"], button.var, .crumb, .chips span, .tools span { border-radius: var(--r-1); }
+input[type="range"]::-webkit-slider-thumb { border-radius: var(--r-1); }
+input[type="range"]::-moz-range-thumb { border-radius: var(--r-1); }
+/* r-2: everything you press, and the menus they open */
+button, .select, header select, .modules, label.pick select, label.kind select, .fb-key button, .menu, .menu li,
+header button, header .modules, .transport button, .transport select, .tabs button, .landing .primary, .landing .quiet, .app-bar .icon { border-radius: var(--r-2); }
+/* r-3: panels that float over the canvas, and framed views */
+.props, .notice, .landing .app, .preview-stage { border-radius: var(--r-3); }
+.landing .app { overflow: hidden; }
+/* full-width rows stay square */
+nav button, .landing nav button, .site-nav nav button, .site-nav nav a { border-radius: 0; }
+
+/* icons inside buttons sit on the text's centre line */
+button:has(> .icon) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.icon { flex: none; }

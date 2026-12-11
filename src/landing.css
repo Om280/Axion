@@ -116,9 +116,6 @@
 .preview { position: sticky; top: 104px; }
 .preview-stage { position: relative; aspect-ratio: 8 / 5; background: #1B1D21; border: 1px solid #30333A; animation: swap 380ms var(--ease);
   background-image: linear-gradient(#ffffff08 1px, transparent 1px), linear-gradient(90deg, #ffffff08 1px, transparent 1px); background-size: 24px 24px; }
-.preview-stage::before, .preview-stage::after { content: ''; position: absolute; width: 14px; height: 14px; border: 0 solid var(--blue); }
-.preview-stage::before { left: -1px; top: -1px; border-width: 1px 0 0 1px; }
-.preview-stage::after { right: -1px; bottom: -1px; border-width: 0 1px 1px 0; }
 @keyframes swap { from { opacity: .2; } }
 .preview-meta { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; padding-top: 20px; }
 .preview-title { font: italic 24px var(--serif); color: var(--blue); white-space: nowrap; }

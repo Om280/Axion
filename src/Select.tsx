@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Icon } from './icons.tsx'
 
 export type Option = { value: string | number; label: string }
 
@@ -88,7 +89,7 @@ export default function Select({ value, options, onChange, label, placeholder, c
       <button ref={button} type="button" className={`select ${className ?? ''}`} aria-label={label} title={title} aria-haspopup="listbox" aria-expanded={open}
         onClick={() => (open ? setOpen(false) : show())} onKeyDown={key}>
         <span>{current >= 0 ? options[current].label : placeholder ?? ''}</span>
-        <svg viewBox="0 0 10 6" width="9" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4" /></svg>
+        <Icon name="down" size={14} />
       </button>
       {open && box && createPortal(
         <ul ref={list} className={`menu ${box.up ? 'up' : ''}`} role="listbox" aria-label={label} style={{ left: box.left, minWidth: box.width, ...(box.up ? { bottom: innerHeight - box.top } : { top: box.top }) }}>

@@ -4,6 +4,7 @@ import { draw, Maths, Plot } from './Lab.tsx'
 import { field, lines, type Charge } from './landing-field.ts'
 import { MODULES } from './modules.ts'
 import './landing.css'
+import { Icon } from './icons.tsx'
 
 const go = (hash: string) => { location.hash = hash; scrollTo(0, 0) }
 const to = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -184,7 +185,7 @@ function Showcase() {
                 <button key={d.e.id} aria-pressed={i === which} onClick={() => { setWhich(i); setPlaying(true) }}>{d.e.title}</button>
               ))}
             </div>
-            <button className="icon" onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
+            <button className="icon" onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause' : 'Play'}><Icon name={playing ? 'pause' : 'play'} size={14} /></button>
           </div>
           <div className="app-body">
             <div className="app-stage">{live.svg}</div>

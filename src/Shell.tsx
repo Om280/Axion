@@ -4,6 +4,7 @@ import ModuleSelect from './ModuleSelect.tsx'
 import Select from './Select.tsx'
 import Trail from './Trail.tsx'
 import { GraphsToggle, Pace, SelectTag, step, usePace } from './view.tsx'
+import { Icon } from './icons.tsx'
 
 export function useDoc<T>(key: string, initial: () => T, parse: (text: string) => T) {
   const [state, setState] = useState<{ doc: T; past: T[]; future: T[]; problem: string }>(() => {
@@ -75,8 +76,8 @@ export type Clock = ReturnType<typeof useClock>
 export function Transport({ clock }: { clock: Clock }) {
   return (
     <div className="transport">
-      <button className="play" onClick={clock.toggle}>{clock.playing ? '❚❚ Pause' : '▶ Play'}</button>
-      <button onClick={() => clock.seek(0)}>Reset</button>
+      <button className="play" onClick={clock.toggle}>{clock.playing ? <><Icon name="pause" size={14} /> Pause</> : <><Icon name="play" size={14} /> Play</>}</button>
+      <button onClick={() => clock.seek(0)}><Icon name="reset" size={14} /> Reset</button>
       <input type="range" aria-label="Time" min="0" max={clock.duration} step="any" value={clock.t} onChange={e => clock.seek(+e.target.value)} />
       <Pace {...clock.pace} />
     </div>
@@ -180,7 +181,7 @@ export function Shell<T>({ doc, examples, parse, empty, file, palette, grab, pla
         {palette.map(item => (
           // pointer drags place it where released; the keyboard places it in the middle
           <button key={item.id} onPointerDown={e => grab(item.id, e)} onClick={e => { if (e.detail === 0) place(item.id) }}>
-            <svg width="28" height="20" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.5">{item.icon}</svg>
+            <svg width="28" height="20" viewBox="0 0 28 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">{item.icon}</svg>
             {item.label}
           </button>
         ))}
