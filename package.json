@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "node --test src/bench-prism.test.ts src/bench.test.ts src/bodies.test.ts src/circuit.test.ts src/features.test.ts src/fields-lines.test.ts src/fields-vars.test.ts src/fields.test.ts src/labs-bodies.test.ts src/labs-electric.test.ts src/labs-energy.test.ts src/labs-heat-sound.test.ts src/labs-light.test.ts src/labs-new.test.ts src/labs-torque.test.ts src/labs.test.ts src/landing-field.test.ts src/landing-question.test.ts src/mechfinish.test.ts src/physics.test.ts src/rigid.test.ts src/symbols-vars.test.ts src/walls.test.ts"
+    "test": "node --test src/bench-prism.test.ts src/bench.test.ts src/bodies.test.ts src/circuit.test.ts src/features.test.ts src/fields-lines.test.ts src/fields-vars.test.ts src/fields.test.ts src/labs-bodies.test.ts src/labs-electric.test.ts src/labs-energy.test.ts src/labs-heat-sound.test.ts src/labs-light.test.ts src/labs-new.test.ts src/labs-torque.test.ts src/labs.test.ts src/landing-play.test.ts src/mechfinish.test.ts src/physics.test.ts src/rigid.test.ts src/symbols-vars.test.ts src/walls.test.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { defaults, type Lab, type P } from './lab.ts'
 import { draw, Maths } from './Lab.tsx'
-import { field, lines, type Charge } from './landing-field.ts'
-import { question } from './landing-question.ts'
+import { PX, reading, step, type Ball, type World } from './landing-play.ts'
 import { MODULES } from './modules.ts'
 import './landing.css'
 
@@ -10,223 +9,269 @@ const go = (hash: string) => { location.hash = hash; scrollTo(0, 0) }
 const to = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 const length = (lab: Lab, p: P) => (typeof lab.duration === 'function' ? lab.duration(p) : lab.duration) ?? 0
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+const fine = matchMedia('(pointer: fine)').matches
 
 const CHAPTERS = MODULES.filter(m => m.experiments.some(e => e.lab))
 const EXPERIMENTS = MODULES.reduce((n, m) => n + m.experiments.length, 0)
-const PROJECTILE = MODULES.find(m => m.id === 'kinematics')!.experiments.find(e => e.id === 'projectile')!.lab!
+const labOf = (m: string, e: string) => MODULES.find(x => x.id === m)!.experiments.find(x => x.id === e)!.lab!
 
-/** the lab's own frame at time t; plays once (or loops) while asked to */
-function useFrame(lab: Lab, p: P, mode: 'rest' | 'once' | 'loop', rest = 0) {
-  const dur = length(lab, p)
-  const [t, setT] = useState(rest)
-  useEffect(() => {
-    if (mode === 'rest') { setT(Math.min(rest, dur)); return }
-    if (still || !dur) { setT(dur); return }
-    let raf = 0
-    const start = performance.now()
-    const tick = (now: number) => {
-      const s = (now - start) / 1000
-      setT(mode === 'once' ? Math.min(s, dur) : Math.min(s % (dur + 1.2), dur))
-      if (mode === 'loop' || s < dur) raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [lab, p, mode, dur, rest])
-  return lab.view(p, t)
-}
-
-/** a figure on graph paper: the lab draws light on dark, the paper inverts it to ink */
-function Figure({ shapes, label }: { shapes: ReturnType<Lab['view']>['shapes']; label?: string }) {
-  return (
-    <div className="sheet">
-      <svg viewBox="0 0 800 500" className="ink" aria-hidden="true">{shapes.map((s, i) => draw(s, i, () => {}))}</svg>
-      {label && <span className="fig">{label}</span>}
-    </div>
-  )
-}
-
-const LETTERS = ['A', 'B', 'C', 'D']
-
-/** Q.1: a real single-correct question whose figure is the simulator */
-function Question() {
-  const [p, setP] = useState<P>({ u: 20, angle: 45, h: 5 })
-  const [picked, setPicked] = useState<number | null>(null)
-  const [run, setRun] = useState(0)
-  const options = useMemo(() => question(p), [p])
-  const answered = picked !== null
-  const frame = useFrame(PROJECTILE, p, answered ? 'once' : 'rest')
-  // the drawing prints the range: keep it hidden until there is an answer
-  const shapes = answered ? frame.shapes : frame.shapes.filter(s => !(s.k === 'text' && s.s.startsWith('R =')))
-  const right = options.findIndex(o => o.right)
-  const solution = frame.equations.find(([title]) => title === 'Time of flight')
-  const set = (k: string, v: number) => { setP({ ...p, [k]: v }); setRun(run + 1) }
-  return (
-    <article className="q" aria-labelledby="q1">
-      <div className="q-head">
-        <span className="q-no" id="q1">Q.1</span>
-        <span className="q-type">Kinematics · single correct answer</span>
-      </div>
-      <p className="q-text">
-        A ball is thrown from the top of a <b>{p.h} m</b> tower at <b>{p.u} m/s</b>, {p.angle}° above the horizontal.
-        How far from the foot of the tower does it land? Take g = 9.8 m/s².
-      </p>
-      <Figure shapes={shapes} label="Fig. 1" key={run} />
-      <div className="options" role="group" aria-label="Choose an answer">
-        {options.map((o, i) => {
-          const state = !answered ? '' : i === right ? 'right' : i === picked ? 'wrong' : 'dim'
-          return (
-            <button key={i} className={`opt ${state}`} aria-pressed={picked === i} onClick={() => { setPicked(i); setRun(run + 1) }}>
-              <span className="letter">{LETTERS[i]}</span>
-              <span className="value">{o.value.toFixed(1)} m</span>
-              {state === 'right' && <span className="mark" aria-label="correct">✓</span>}
-              {state === 'wrong' && <span className="mark" aria-label="incorrect">✗</span>}
-            </button>
-          )
-        })}
-      </div>
-      <div className="why" aria-live="polite">
-        {answered ? (
-          <>
-            <p>{picked === right ? options[right].why : <><b>({LETTERS[picked]})</b> {options[picked].why} The answer is <b>({LETTERS[right]})</b>.</>}</p>
-            {solution && <div className="solution"><Maths src={solution[1]} /><span>{solution[2]}</span></div>}
-            <div className="try">
-              <label>Speed <input type="range" min={8} max={30} step={1} value={p.u} onChange={e => set('u', +e.target.value)} /> <b>{p.u} m/s</b></label>
-              <label>Tower <input type="range" min={0} max={30} step={1} value={p.h} onChange={e => set('h', +e.target.value)} /> <b>{p.h} m</b></label>
-              <button className="link" onClick={() => { setPicked(null); setRun(run + 1) }}>Answer again</button>
-            </div>
-          </>
-        ) : <p className="hint">Pick an answer. The figure runs when you do.</p>}
-      </div>
-    </article>
-  )
-}
-
-/** Q.2: the field of four fixed charges, with the pointer as a fifth */
-function Field({ fixed }: { fixed: Charge[] }) {
+/** the page's ground: a dot grid that leans away from the pointer and ripples where you click */
+function Backdrop() {
   const ref = useRef<HTMLCanvasElement>(null)
-  const [sign, setSign] = useState(1)
-  const signRef = useRef(1)
-  useEffect(() => { signRef.current = sign }, [sign])
   useEffect(() => {
+    if (still || !fine) return
     const cv = ref.current!, g = cv.getContext('2d')!
-    let w = 0, h = 0, raf = 0, dirty = true, traced: number[][] = []
-    const me = { x: 0, y: 0, on: false }
-    const dots = Array.from({ length: 120 }, () => ({ x: 0, y: 0, age: 999 }))
+    const GAP = 28
+    let w = 0, h = 0, raf = 0, until = 0
+    const me = { x: -999, y: -999 }
+    const rings: { x: number; y: number; at: number }[] = []
     const size = () => {
-      const r = cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1)
-      w = r.width; h = r.height
+      const d = Math.min(2, devicePixelRatio || 1)
+      w = innerWidth; h = innerHeight
       cv.width = w * d; cv.height = h * d
       g.setTransform(d, 0, 0, d, 0, 0)
-      dirty = true
+      wake()
     }
-    const charges = (): Charge[] => {
-      const cs = fixed.map(c => ({ x: c.x * w, y: c.y * h, q: c.q }))
-      return me.on ? [...cs, { x: me.x, y: me.y, q: 1.4 * signRef.current }] : cs
-    }
-    const move = (e: PointerEvent) => {
-      const r = cv.getBoundingClientRect()
-      me.x = e.clientX - r.left; me.y = e.clientY - r.top
-      me.on = me.y > 0 && me.y < r.height && me.x > 0 && me.x < r.width
-      dirty = true
-    }
-    const frame = () => {
-      const cs = charges()
-      if (dirty) { traced = lines(cs, w, h, 12); dirty = false }
+    const frame = (now: number) => {
       g.clearRect(0, 0, w, h)
-      g.lineWidth = 1
-      g.strokeStyle = 'rgba(237, 234, 227, 0.42)'
-      for (const pts of traced) {
-        g.beginPath()
-        g.moveTo(pts[0], pts[1])
-        for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1])
-        g.stroke()
-      }
-      const plus = cs.filter(c => c.q > 0)
-      g.fillStyle = '#A9C7F5'
-      for (const d of dots) {
-        if (d.age > 260 || d.x < -20 || d.y < -20 || d.x > w + 20 || d.y > h + 20 || cs.some(c => c.q < 0 && (d.x - c.x) ** 2 + (d.y - c.y) ** 2 < 140)) {
-          const c = plus[Math.floor(Math.random() * plus.length)]
-          if (!c) continue
-          const a = Math.random() * Math.PI * 2
-          Object.assign(d, { x: c.x + 13 * Math.cos(a), y: c.y + 13 * Math.sin(a), age: Math.floor(Math.random() * 120) })
+      const off = scrollY % GAP
+      for (let y = -off; y < h + GAP; y += GAP) {
+        for (let x = GAP / 2; x < w; x += GAP) {
+          let dx = x - me.x, dy = y - me.y
+          const r2 = dx * dx + dy * dy
+          // near the pointer: pushed outward and lit
+          let lift = Math.exp(-r2 / 9000)
+          for (const r of rings) {
+            const age = (now - r.at) / 1000, R = age * 520
+            const dr = Math.hypot(x - r.x, y - r.y) - R
+            lift += Math.exp(-(dr * dr) / 900) * Math.max(0, 1 - age / 1.3)
+          }
+          const d = Math.sqrt(r2) || 1
+          const push = 7 * Math.exp(-r2 / 9000)
+          dx /= d; dy /= d
+          const px = x + dx * push, py = y + dy * push
+          g.fillStyle = lift > 0.04 ? `rgba(169, 199, 245, ${Math.min(0.9, 0.1 + lift * 0.8)})` : 'rgba(237, 234, 227, 0.11)'
+          const s = 1.2 + lift * 1.3
+          g.fillRect(px - s / 2, py - s / 2, s, s)
         }
-        const f = field(cs, d.x, d.y), l = Math.hypot(f.ex, f.ey) || 1
-        d.x += (1.5 * f.ex) / l; d.y += (1.5 * f.ey) / l; d.age++
-        g.fillRect(d.x - 1.25, d.y - 1.25, 2.5, 2.5)
       }
-      for (const c of cs) {
-        const pos = c.q > 0
-        g.beginPath(); g.arc(c.x, c.y, 10 + 2 * Math.abs(c.q), 0, Math.PI * 2)
-        g.fillStyle = '#17181B'; g.fill()
-        g.lineWidth = 1.5; g.strokeStyle = pos ? '#E39A86' : '#A9C7F5'; g.stroke()
-        g.beginPath()
-        g.moveTo(c.x - 5, c.y); g.lineTo(c.x + 5, c.y)
-        if (pos) { g.moveTo(c.x, c.y - 5); g.lineTo(c.x, c.y + 5) }
-        g.stroke()
-      }
-      if (!still) raf = requestAnimationFrame(frame)
+      while (rings.length && now - rings[0].at > 1300) rings.shift()
+      // stop drawing once nothing is moving
+      if (now < until || rings.length) raf = requestAnimationFrame(frame)
+      else raf = 0
+    }
+    const wake = () => { until = performance.now() + 400; if (!raf) raf = requestAnimationFrame(frame) }
+    const move = (e: PointerEvent) => { me.x = e.clientX; me.y = e.clientY; wake() }
+    const down = (e: PointerEvent) => { rings.push({ x: e.clientX, y: e.clientY, at: performance.now() }); wake() }
+    size()
+    addEventListener('resize', size)
+    addEventListener('pointermove', move, { passive: true })
+    addEventListener('pointerdown', down, { passive: true })
+    addEventListener('scroll', wake, { passive: true })
+    return () => { cancelAnimationFrame(raf); removeEventListener('resize', size); removeEventListener('pointermove', move); removeEventListener('pointerdown', down); removeEventListener('scroll', wake) }
+  }, [])
+  return <canvas ref={ref} className="backdrop" aria-hidden="true" />
+}
+
+const COLOURS = ['#A9C7F5', '#EDEAE3', '#E39A86', '#7FD1AE', '#F0C674', '#A9C7F5', '#EDEAE3', '#C3B4F0', '#7FD1AE']
+const MASSES = [1, 2, 0.5, 3, 1.5, 4, 1, 2.5, 0.8]
+const radius = (m: number) => 14 + 13 * Math.sqrt(m)
+
+/** the hero: balls you can grab and throw, one of them hung from a spring */
+function Playground() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const [read, setRead] = useState<{ m: number; v: number; ke: number } | null>(null)
+  useEffect(() => {
+    const cv = ref.current!, g = cv.getContext('2d')!
+    const world: World = { balls: [], springs: [], w: 0, h: 0, g: 9.8 * PX, e: 0.78 }
+    let raf = 0, last = performance.now(), dropped = 0, held: Ball | null = null, focus: Ball | null = null, shown = 0
+    const trail: { x: number; y: number; t: number }[] = []
+    const size = () => {
+      const r = cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1)
+      world.w = r.width; world.h = r.height
+      cv.width = r.width * d; cv.height = r.height * d
+      g.setTransform(d, 0, 0, d, 0, 0)
+      for (const s of world.springs) s.ax = world.w * 0.86
+      for (const b of world.balls) { b.x = Math.min(Math.max(b.x, b.r), world.w - b.r); b.y = Math.min(b.y, world.h - b.r) }
+    }
+    const drop = (x: number, y: number, i: number) => {
+      const m = MASSES[i % MASSES.length]
+      world.balls.push({ x, y, vx: (Math.random() - 0.5) * 120, vy: 0, r: radius(m), m })
     }
     size()
+    // the spring ball: hung from the ceiling on the right
+    world.balls.push({ x: world.w * 0.86, y: 300, vx: 0, vy: 0, r: radius(2), m: 2 })
+    world.springs.push({ ax: world.w * 0.86, ay: 76, b: 0, k: 60, rest: 170 })
+    const at = (e: PointerEvent) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top } }
+    const hit = (x: number, y: number) => world.balls.find(b => (b.x - x) ** 2 + (b.y - y) ** 2 < (b.r + 6) ** 2) ?? null
+    const down = (e: PointerEvent) => {
+      const p = at(e)
+      const b = hit(p.x, p.y)
+      if (b) {
+        held = focus = b; b.held = true; b.vx = b.vy = 0
+        trail.length = 0; trail.push({ ...p, t: performance.now() })
+        cv.setPointerCapture(e.pointerId)
+        cv.style.cursor = 'grabbing'
+      } else if (world.balls.length < 18) {
+        drop(p.x, p.y, dropped++)
+        focus = world.balls[world.balls.length - 1]
+      }
+    }
+    const move = (e: PointerEvent) => {
+      const p = at(e)
+      if (held) {
+        held.x = Math.min(Math.max(p.x, held.r), world.w - held.r)
+        held.y = Math.min(Math.max(p.y, held.r), world.h - held.r)
+        trail.push({ ...p, t: performance.now() })
+        while (trail.length > 2 && trail[trail.length - 1].t - trail[0].t > 90) trail.shift()
+      } else cv.style.cursor = hit(p.x, p.y) ? 'grab' : 'crosshair'
+    }
+    const up = () => {
+      if (!held) return
+      // throw with the pointer's speed over the last moment
+      const a = trail[0], b = trail[trail.length - 1], dt = (b.t - a.t) / 1000
+      if (dt > 0.01) { held.vx = Math.max(-4000, Math.min(4000, (b.x - a.x) / dt)); held.vy = Math.max(-4000, Math.min(4000, (b.y - a.y) / dt)) }
+      held.held = false; held = null
+      cv.style.cursor = 'grab'
+    }
+    const arrow = (x: number, y: number, dx: number, dy: number, c: string) => {
+      const L = Math.hypot(dx, dy)
+      if (L < 6) return
+      const ux = dx / L, uy = dy / L
+      g.strokeStyle = c; g.fillStyle = c; g.lineWidth = 1.5
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + dx - ux * 6, y + dy - uy * 6); g.stroke()
+      g.beginPath(); g.moveTo(x + dx, y + dy); g.lineTo(x + dx - ux * 9 - uy * 4, y + dy - uy * 9 + ux * 4); g.lineTo(x + dx - ux * 9 + uy * 4, y + dy - uy * 9 - ux * 4); g.fill()
+    }
+    const paint = () => {
+      g.clearRect(0, 0, world.w, world.h)
+      // springs: a coil from the ceiling bracket to the ball
+      for (const s of world.springs) {
+        const b = world.balls[s.b]
+        g.strokeStyle = '#5B5F67'; g.lineWidth = 1
+        g.beginPath(); g.moveTo(s.ax - 28, s.ay); g.lineTo(s.ax + 28, s.ay); g.stroke()
+        for (let i = -3; i <= 3; i++) { g.beginPath(); g.moveTo(s.ax + i * 8, s.ay - 8); g.lineTo(s.ax + i * 8 + 6, s.ay); g.stroke() }
+        const dx = b.x - s.ax, dy = b.y - b.r - s.ay, L = Math.hypot(dx, dy) || 1, n = 16
+        const ux = dx / L, uy = dy / L
+        g.strokeStyle = '#9A978F'; g.lineWidth = 1.4
+        g.beginPath(); g.moveTo(s.ax, s.ay + 8)
+        for (let i = 1; i < n; i++) {
+          const f = i / n, side = i % 2 ? 9 : -9
+          g.lineTo(s.ax + dx * f - uy * side, s.ay + 8 + (dy - 8) * f + ux * side)
+        }
+        g.lineTo(b.x, b.y - b.r); g.stroke()
+      }
+      world.balls.forEach((b, i) => {
+        const c = i === 0 ? '#A9C7F5' : COLOURS[(i - 1) % COLOURS.length]
+        g.beginPath(); g.arc(b.x, b.y, b.r, 0, Math.PI * 2)
+        g.fillStyle = '#1C1E22'; g.fill()
+        g.lineWidth = b === focus ? 2 : 1.4; g.strokeStyle = c; g.stroke()
+        if (b.r > 26) {
+          g.fillStyle = c; g.font = '500 11px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'
+          g.fillText(`${b.m} kg`, b.x, b.y)
+        }
+        // velocity arrows on anything moving fast enough to matter
+        const v = Math.hypot(b.vx, b.vy)
+        if (v > 60 && !b.held) arrow(b.x, b.y, (b.vx / v) * Math.min(90, v * 0.08), (b.vy / v) * Math.min(90, v * 0.08), '#7FD1AE')
+      })
+    }
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      // the opening: balls fall in one after another
+      if (dropped < 8 && now - shown > 140) { drop(world.w * (0.32 + 0.07 * dropped), -40, dropped); dropped++; shown = now }
+      step(world, dt)
+      paint()
+      if (focus) {
+        const r = reading(focus)
+        setRead({ m: focus.m, v: r.v, ke: r.ke })
+      }
+      raf = requestAnimationFrame(frame)
+    }
     const ro = new ResizeObserver(size)
     ro.observe(cv)
-    addEventListener('pointermove', move, { passive: true })
-    const io = new IntersectionObserver(([e]) => { cancelAnimationFrame(raf); if (e.isIntersecting) raf = requestAnimationFrame(frame) })
+    cv.addEventListener('pointerdown', down)
+    cv.addEventListener('pointermove', move)
+    cv.addEventListener('pointerup', up)
+    cv.addEventListener('pointercancel', up)
+    const io = new IntersectionObserver(([e]) => { cancelAnimationFrame(raf); if (e.isIntersecting) { last = performance.now(); raf = requestAnimationFrame(frame) } })
+    if (still) {
+      // no opening animation: start with everything already at rest
+      for (let i = 0; i < 8; i++) drop(world.w * (0.32 + 0.07 * i), 60, dropped++)
+      for (let i = 0; i < 400; i++) step(world, 1 / 60)
+      paint()
+    }
     io.observe(cv)
-    frame()
-    return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener('pointermove', move) }
-  }, [fixed])
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); io.disconnect() }
+  }, [])
   return (
-    <div className="sheet field-sheet">
-      <canvas ref={ref} className="ink" aria-label={`Electric field lines. Your pointer is a ${sign > 0 ? 'positive' : 'negative'} charge.`} onClick={() => setSign(-sign)} />
-      <span className="fig">Fig. 2 · your pointer is {sign > 0 ? '+q' : '−q'}, click to flip it</span>
-    </div>
+    <>
+      <canvas ref={ref} className="play" aria-label="A playground of balls: drag one and throw it, or click empty space to drop another." />
+      <div className="readout" aria-hidden="true">
+        {read ? <>
+          <span><i>m</i> {read.m} kg</span>
+          <span><i>v</i> {read.v.toFixed(2)} m/s</span>
+          <span><i>KE</i> {read.ke.toFixed(1)} J</span>
+          <span><i>p</i> {(read.m * read.v).toFixed(1)} kg·m/s</span>
+        </> : <span>Grab a ball and throw it. Click empty space to drop another.</span>}
+      </div>
+    </>
   )
 }
-const CHARGES: Charge[] = [{ x: 0.22, y: 0.35, q: 2 }, { x: 0.52, y: 0.66, q: -2 }, { x: 0.78, y: 0.3, q: 1 }, { x: 0.9, y: 0.75, q: -1 }]
 
-/** the syllabus as a printed contents page; the chapter under the pointer runs in the margin */
-function Contents() {
-  const [at, setAt] = useState(0)
-  const m = CHAPTERS[at]
-  const lab = m.experiments.find(x => x.lab)!.lab!
+/** a real lab, pinned to the screen; scrolling through the section is its clock */
+function Scene({ module, experiment, kicker, title, text, flip }: { module: string; experiment: string; kicker: string; title: string; text: string; flip?: boolean }) {
+  const lab = labOf(module, experiment)
   const p = useMemo(() => defaults(lab), [lab])
-  const frame = useFrame(lab, p, 'loop')
+  const dur = length(lab, p)
+  const ref = useRef<HTMLElement>(null)
+  const [k, setK] = useState(0)
+  useEffect(() => {
+    let raf = 0
+    const on = () => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => {
+        const r = ref.current!.getBoundingClientRect()
+        setK(Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight))))
+      })
+    }
+    on()
+    addEventListener('scroll', on, { passive: true })
+    addEventListener('resize', on)
+    return () => { cancelAnimationFrame(raf); removeEventListener('scroll', on); removeEventListener('resize', on) }
+  }, [])
+  const t = k * dur
+  const frame = lab.view(p, t)
   return (
-    <section className="block" id="contents" aria-labelledby="contents-title">
-      <div className="wrap split">
-        <div className="side">
-          <h2 id="contents-title">Contents</h2>
-          <p>{CHAPTERS.length} chapters of the JEE syllabus and {EXPERIMENTS} experiments. Each one opens straight into a working lab.</p>
-          <div className="peek" aria-hidden="true">
-            <Figure shapes={frame.shapes} key={m.id} />
-            <p className="peek-title">{m.title}</p>
-            <ul>{m.experiments.map(x => <li key={x.id}>{x.title}</li>)}</ul>
-          </div>
+    <section ref={ref} className="scene" aria-label={title}>
+      <div className={`scene-pin ${flip ? 'flip' : ''}`}>
+        <div className="scene-stage">
+          <svg viewBox="0 0 800 500" aria-hidden="true">{frame.shapes.map((s, i) => draw(s, i, () => {}))}</svg>
         </div>
-        <ol className="toc">
-          {CHAPTERS.map((c, i) => (
-            <li key={c.id}>
-              <a href={`#/${c.id}`} className={i === at ? 'on' : ''} onPointerEnter={() => setAt(i)} onFocus={() => setAt(i)}>
-                <span className="n">{i + 1}</span>
-                <span className="t">{c.title}</span>
-                <span className="dots" aria-hidden="true" />
-                <span className="c">{c.experiments.length} {c.experiments.length === 1 ? 'lab' : 'labs'}</span>
-              </a>
-            </li>
-          ))}
-        </ol>
+        <div className="scene-copy">
+          <p className="kicker">{kicker}</p>
+          <h2>{title}</h2>
+          <p className="scene-text">{text}</p>
+          <div className="scene-eq">
+            {frame.equations.slice(0, 2).map(([name, math]) => <div key={name}><span>{name}</span><Maths src={math} /></div>)}
+          </div>
+          <div className="clock">
+            <span className="bar"><i style={{ transform: `scaleX(${k})` }} /></span>
+            <b>t = {t.toFixed(2)} s</b>
+          </div>
+          <button className="text-link" onClick={() => go(`#/${module}/${experiment}`)}>Open this lab <span aria-hidden="true">→</span></button>
+        </div>
       </div>
     </section>
   )
 }
 
-/** the four builders, drawn in the lab's colours (inverted to ink by the paper) */
+/** the four builders, drawn in the lab's own colours */
 function Drawing({ kind }: { kind: string }) {
   const ink = '#EDEAE3', blue = '#A9C7F5', red = '#E39A86', mute = '#5B5F67', green = '#7FD1AE'
   if (kind === 'mechanics')
     return (
-      <svg viewBox="0 0 320 200" className="ink" aria-hidden="true">
-        <path d="M30 160 H290" stroke={mute} /><path d="M60 160 L250 160 L250 60 Z" fill="#2A2D33" stroke={ink} strokeWidth="1.5" />
+      <svg viewBox="0 0 320 200" aria-hidden="true">
+        <path d="M30 160 H290" stroke={mute} /><path d="M60 160 L250 160 L250 60 Z" fill="#202328" stroke={ink} strokeWidth="1.5" />
         <g transform="rotate(-27.8 160 112)"><rect x="135" y="88" width="50" height="34" fill="#232A35" stroke={blue} strokeWidth="1.5" /></g>
         <path d="M160 112 V168" stroke={red} strokeWidth="2" /><path d="M160 172 l-4 -8 h8 z" fill={red} />
         <path d="M160 112 L136 66" stroke={red} strokeWidth="2" /><path d="M134 62 l1 9 l7 -4 z" fill={red} />
@@ -236,7 +281,7 @@ function Drawing({ kind }: { kind: string }) {
     )
   if (kind === 'current')
     return (
-      <svg viewBox="0 0 320 200" className="ink" aria-hidden="true">
+      <svg viewBox="0 0 320 200" aria-hidden="true">
         <path d="M70 50 H140 M180 50 H250 V150 H70 V108 M70 92 V50" fill="none" stroke={ink} strokeWidth="1.5" />
         <rect x="140" y="42" width="40" height="16" fill="none" stroke={ink} strokeWidth="1.5" />
         <path d="M58 92 H82" stroke={ink} strokeWidth="2" /><path d="M64 108 H76" stroke={ink} strokeWidth="3" />
@@ -247,7 +292,7 @@ function Drawing({ kind }: { kind: string }) {
     )
   if (kind === 'optics')
     return (
-      <svg viewBox="0 0 320 200" className="ink" aria-hidden="true">
+      <svg viewBox="0 0 320 200" aria-hidden="true">
         <path d="M20 100 H300" stroke={mute} strokeDasharray="4 4" />
         <path d="M160 40 Q172 100 160 160 Q148 100 160 40 Z" fill="#232A35" stroke={blue} strokeWidth="1.5" />
         <path d="M60 100 V64" stroke={ink} strokeWidth="2" /><path d="M60 60 l-4 8 h8 z" fill={ink} />
@@ -257,8 +302,8 @@ function Drawing({ kind }: { kind: string }) {
       </svg>
     )
   return (
-    <svg viewBox="0 0 320 200" className="ink" aria-hidden="true">
-      <rect x="150" y="20" width="150" height="160" fill="#A9C7F512" stroke={mute} strokeDasharray="3 4" />
+    <svg viewBox="0 0 320 200" aria-hidden="true">
+      <rect x="150" y="20" width="150" height="160" fill="#A9C7F50D" stroke={mute} strokeDasharray="3 4" />
       {[40, 70, 100, 130, 160].map(y => [175, 215, 255].map(x => <text key={`${x}${y}`} x={x} y={y + 5} fill={mute} className="t">×</text>))}
       <path d="M20 150 H150 A60 60 0 0 0 150 30" fill="none" stroke={green} strokeWidth="1.6" />
       <circle cx="150" cy="30" r="5" fill={green} /><path d="M126 30 l9 -4.5 v9 z" fill={green} />
@@ -268,38 +313,31 @@ function Drawing({ kind }: { kind: string }) {
 }
 
 const BUILDERS = [
-  { kind: 'mechanics', title: 'Mechanics', href: '#/mechanics/builder', text: 'Blocks, inclines, pulleys, springs, walls, wedges, discs and rods, with free-body diagrams and constraint equations.' },
-  { kind: 'current', title: 'Circuits', href: '#/current/builder', text: 'Cells, resistors, capacitors, inductors, diodes and switches, each loop with its Kirchhoff equation.' },
-  { kind: 'optics', title: 'Optics bench', href: '#/optics/bench', text: 'Lenses, mirrors, slabs and prisms, with rays traced through every surface.' },
-  { kind: 'fields', title: 'Charges and fields', href: '#/electrostatics/sandbox', text: 'Protons and electrons through E and B regions, in real SI units.' },
+  { kind: 'mechanics', title: 'Mechanics', href: '#/mechanics/builder', text: 'Blocks, inclines, pulleys, springs, wedges, discs and rods.' },
+  { kind: 'current', title: 'Circuits', href: '#/current/builder', text: 'Cells, resistors, capacitors, inductors, diodes and switches.' },
+  { kind: 'optics', title: 'Optics bench', href: '#/optics/bench', text: 'Lenses, mirrors, slabs and prisms, rays through every surface.' },
+  { kind: 'fields', title: 'Charges and fields', href: '#/electrostatics/sandbox', text: 'Protons and electrons through E and B regions.' },
 ]
 
 export default function Landing() {
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     document.title = 'Axion: a physics lab for JEE'
-    // the page is paper: overscroll and the browser chrome should be too
-    const body = document.body.style.background, meta = document.querySelector('meta[name="theme-color"]'), theme = meta?.getAttribute('content')
-    document.body.style.background = '#EDEAE3'
-    meta?.setAttribute('content', '#EDEAE3')
     const on = () => setScrolled(scrollY > 8)
     addEventListener('scroll', on, { passive: true })
-    return () => {
-      removeEventListener('scroll', on)
-      document.title = 'Axion'
-      document.body.style.background = body
-      if (theme) meta?.setAttribute('content', theme)
-    }
+    return () => { removeEventListener('scroll', on); document.title = 'Axion' }
   }, [])
   return (
     <div className="landing">
+      <Backdrop />
       <a className="skip" href="#/mechanics/builder">Skip to the lab</a>
       <header className={`top ${scrolled ? 'down' : ''}`}>
         <div className="wrap top-row">
-          <button className="brand" onClick={() => scrollTo({ top: 0, behavior: 'smooth' })} aria-label="Axion, back to top"><img src="./logo.svg" alt="Axion" width="96" height="24" /></button>
+          <button className="brand" onClick={() => scrollTo({ top: 0, behavior: 'smooth' })} aria-label="Axion, back to top"><img src="./logo.svg" alt="Axion" width="100" height="25" /></button>
           <nav aria-label="Page">
-            <button onClick={() => to('contents')}>Contents</button>
-            <button onClick={() => to('build')}>Build your own</button>
+            <button onClick={() => to('scenes')}>Scenes</button>
+            <button onClick={() => to('chapters')}>Chapters</button>
+            <button onClick={() => to('build')}>Builders</button>
             <a href="https://github.com/Om280/Axion" target="_blank" rel="noreferrer">GitHub</a>
           </nav>
           <button className="solid" onClick={() => go('#/mechanics/builder')}>Open the lab</button>
@@ -307,44 +345,56 @@ export default function Landing() {
       </header>
       <main>
         <section className="hero" aria-labelledby="hero-title">
-          <div className="wrap hero-grid">
-            <div className="hero-copy">
-              <h1 id="hero-title">Read the question. Then run it.</h1>
-              <p className="lede">Axion is a physics lab for JEE Main and Advanced. The figures on this page are the simulator itself: answer, change a number, and the drawing, the equations and the graphs move together.</p>
-              <div className="actions">
-                <button className="solid big" onClick={() => go('#/mechanics/builder')}>Open the lab <span aria-hidden="true">→</span></button>
-                <button className="line big" onClick={() => to('contents')}>See all {CHAPTERS.length} chapters</button>
-              </div>
-              <p className="small">Free and open source. It runs in your browser, with no account.</p>
+          <Playground />
+          <div className="wrap hero-copy">
+            <h1 id="hero-title">Throw something.</h1>
+            <p className="lede">Then watch the physics. Axion is a virtual lab for JEE Main and Advanced: build a system, and it draws the forces, writes the equations and plots the graphs.</p>
+            <div className="actions">
+              <button className="solid big" onClick={() => go('#/mechanics/builder')}>Open the lab <span aria-hidden="true">→</span></button>
+              <button className="ghost big" onClick={() => to('scenes')}>Scroll the scenes</button>
             </div>
-            <Question />
           </div>
         </section>
 
-        <section className="block" aria-labelledby="q2">
-          <div className="wrap split">
-            <div className="side">
-              <div className="q-head"><span className="q-no" id="q2">Q.2</span><span className="q-type">Electrostatics · explore</span></div>
-              <p className="q-text">Four charges are fixed on the page. Your pointer is a fifth. Move it, and the field lines bend and the test charges find a new way from + to −.</p>
-              <p className="small">The Electrostatics chapter has the same field with sliders, equipotentials and the numbers.</p>
-              <button className="line" onClick={() => go('#/electrostatics')}>Open Electrostatics <span aria-hidden="true">→</span></button>
-            </div>
-            <Field fixed={CHARGES} />
-          </div>
-        </section>
+        <div id="scenes">
+          <Scene module="gravitation" experiment="satellite" kicker="Gravitation" title="Scroll, and a satellite falls around the Earth."
+            text="The launch speed decides the orbit. Too slow and it comes back down; fast enough and it never stops falling past the horizon." />
+          <Scene module="magnetism" experiment="crossed" kicker="Magnetism" title="One charge. Two fields. One speed goes straight." flip
+            text="Cross an electric field with a magnetic one and only a particle at v = E/B passes undeflected. Every other speed bends away." />
+          <Scene module="modern" experiment="bohr" kicker="Modern physics" title="An electron drops a level. Out comes a photon."
+            text="Bohr’s condition fixes the orbits. The gap between two levels fixes the photon’s energy, and so its colour." />
+        </div>
 
-        <Contents />
-
-        <section className="block" id="build" aria-labelledby="build-title">
+        <section className="chapters" id="chapters" aria-labelledby="chapters-title">
           <div className="wrap">
-            <div className="split head">
-              <h2 id="build-title">Build your own</h2>
-              <p>When the setup in the question isn’t in a chapter, draw it. Four builders cover the systems JEE asks about, and write the equations for whatever you place.</p>
+            <div className="head">
+              <h2 id="chapters-title">The whole syllabus, running.</h2>
+              <p>{CHAPTERS.length} chapters and {EXPERIMENTS} experiments, each one a working lab with its own drawing, equations and graphs.</p>
+            </div>
+            <ol className="chapter-grid">
+              {CHAPTERS.map((c, i) => (
+                <li key={c.id}>
+                  <a href={`#/${c.id}`}>
+                    <span className="n">{String(i + 1).padStart(2, '0')}</span>
+                    <span className="title">{c.title}</span>
+                    <span className="c">{c.experiments.length}</span>
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        <section className="build" id="build" aria-labelledby="build-title">
+          <div className="wrap">
+            <div className="head">
+              <h2 id="build-title">Not in a chapter? Build it.</h2>
+              <p>Four builders cover the systems JEE asks about, and write the equations for whatever you place.</p>
             </div>
             <div className="builders">
-              {BUILDERS.map((b, i) => (
+              {BUILDERS.map(b => (
                 <a key={b.kind} className="builder-card" href={b.href}>
-                  <div className="sheet small-sheet"><Drawing kind={b.kind} /><span className="fig">Fig. {i + 3}</span></div>
+                  <div className="art"><Drawing kind={b.kind} /></div>
                   <h3>{b.title} <span aria-hidden="true">→</span></h3>
                   <p>{b.text}</p>
                 </a>
@@ -353,18 +403,18 @@ export default function Landing() {
           </div>
         </section>
 
-        <section className="end" aria-labelledby="end-title">
+        <section className="close" aria-labelledby="close-title">
           <div className="wrap">
-            <p className="rule" aria-hidden="true"><span>End of paper</span></p>
-            <h2 id="end-title">The lab is open.</h2>
+            <h2 id="close-title">Build. Understand. Experiment.</h2>
             <button className="solid big" onClick={() => go('#/mechanics/builder')}>Open the lab <span aria-hidden="true">→</span></button>
+            <p className="small">Free and open source. Runs in your browser, with no account.</p>
           </div>
         </section>
       </main>
       <footer className="foot">
         <div className="wrap foot-row">
           <img src="./logo.svg" alt="Axion" width="64" height="16" />
-          <span>Build. Understand. Experiment.</span>
+          <span>A physics lab for JEE Main and Advanced.</span>
           <a href="https://github.com/Om280/Axion" target="_blank" rel="noreferrer">Source on GitHub</a>
         </div>
       </footer>
