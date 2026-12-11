@@ -142,9 +142,8 @@ function Hero() {
     <section className="hero" aria-labelledby="hero-title">
       <Field fixed={HERO_CHARGES} label />
       <div className="wrap hero-copy">
-        <p className="eyebrow" data-in="0">Physics for JEE Main and Advanced</p>
-        <h1 id="hero-title" data-in="1">Physics you can <em>touch</em>.<br />Equations that <em>move</em>.</h1>
-        <p className="lede" data-in="2">Build a system from blocks, springs, circuits, lenses or charges. Axion draws the forces, writes the equations and plots the graphs from the one thing you built.</p>
+        <h1 id="hero-title" data-in="0">Physics you can <em>touch</em>.<br />Equations that <em>move</em>.</h1>
+        <p className="lede" data-in="2">A virtual physics lab for JEE Main and Advanced. Build a system from blocks, springs, circuits, lenses or charges, and Axion draws the forces, writes the equations and plots the graphs from the one thing you built.</p>
         <div className="actions" data-in="3">
           <button className="primary" onClick={() => go('#/mechanics/builder')}>Open the lab <span aria-hidden="true">→</span></button>
           <button className="quiet" onClick={() => to('chapters')}>Browse {CHAPTERS.length} chapters</button>
@@ -331,17 +330,17 @@ function Steps() {
         <h2 id="how-title" className="big-head">Three habits <em>the lab builds</em>.</h2>
         <ol className="step-grid">
           <li>
-            <span className="n">1</span><h3>Build the system</h3>
+            <h3>Build the system</h3>
             <p>Drag objects onto the canvas. Strings snap to pulleys, springs tie to walls, blocks settle onto the surface under them.</p>
             <div className="frag tools">{['Block', 'Incline', 'Pulley', 'Spring', 'Wall', 'Wedge', 'Disc', 'Rod'].map(t => <span key={t}>{t}</span>)}</div>
           </li>
           <li>
-            <span className="n">2</span><h3>Read the equations</h3>
+            <h3>Read the equations</h3>
             <p>Each number on screen comes from an equation you can see: Newton's laws, the constraints between bodies, the energy bookkeeping.</p>
             <div className="frag eq"><Maths src="a = [m_{1} − m_{2}|m_{1} + m_{2}] g" /><small>a = 1.96 m/s² · T = 23.52 N</small></div>
           </li>
           <li>
-            <span className="n">3</span><h3>Change one thing</h3>
+            <h3>Change one thing</h3>
             <p>Mark a quantity as a variable. Results turn into multiples of where they started, and the graph keeps its first curve dashed.</p>
             <div className="frag var">
               <div className="chips"><span className="chip on">θ</span><span>a <b>×1.37</b></span><span>N <b>×0.86</b></span></div>
