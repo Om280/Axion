@@ -1,7 +1,7 @@
 /* Landing page. Everything is scoped to .landing so the lab's own styles are untouched. */
 .landing {
   --wrap: 1320px; --gut: clamp(20px, 4vw, 48px); --edge: #26292E; --dim: #6F8FBF; --sub: #A8A49C; --faint: #6E6B65;
-  --serif: 'STIX Two Text', Georgia, serif; --ease: cubic-bezier(.2, .7, .2, 1);
+  --ease: cubic-bezier(.2, .7, .2, 1);
   min-height: 100vh; overflow-x: clip; font-size: 16px;
 }
 
